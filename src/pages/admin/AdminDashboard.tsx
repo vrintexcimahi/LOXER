@@ -2541,6 +2541,7 @@ function SmartAddJobSection({
     contact_phone: '',
     ai_notes: '',
     confidence_score: 95,
+    contact_boxes: [] as number[][],
   });
 
   const [hasExtracted, setHasExtracted] = useState<boolean>(false);
@@ -2752,6 +2753,7 @@ function SmartAddJobSection({
         contact_phone: job.contact_phone || '',
         ai_notes: job.ai_notes || '',
         confidence_score: job.confidence_score || 95,
+        contact_boxes: (job as any).contact_boxes || [],
       });
 
       setHasExtracted(true);
@@ -2795,6 +2797,7 @@ function SmartAddJobSection({
         body: JSON.stringify({
           ...formData,
           poster_url: posterBase64 || '',
+          contact_boxes: formData.contact_boxes || [],
         }),
       });
 
@@ -2809,6 +2812,7 @@ function SmartAddJobSection({
           body: JSON.stringify({
             ...formData,
             poster_url: posterBase64 || '',
+            contact_boxes: formData.contact_boxes || [],
           }),
         });
       }

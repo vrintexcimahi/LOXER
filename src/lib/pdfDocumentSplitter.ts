@@ -374,21 +374,12 @@ export async function censorFullPage(imageBase64: string, docClass: DocumentClas
             ctx.drawImage(zoneSm, 0, 0, zoneSm.width, zoneSm.height, 0, zoneY, cW, zoneH);
           }
 
-          ctx.fillStyle = 'rgba(15,23,42,0.85)';
+          // Clean frosted glass privacy blur
+          ctx.fillStyle = 'rgba(255, 255, 255, 0.15)';
           ctx.fillRect(0, zoneY, cW, zoneH);
-          ctx.strokeStyle = 'rgba(56,189,248,0.5)';
+          ctx.strokeStyle = 'rgba(56,189,248,0.3)';
           ctx.lineWidth = 1;
           ctx.strokeRect(0, zoneY, cW, zoneH);
-
-          ctx.fillStyle = '#38bdf8';
-          ctx.font = `bold ${Math.min(13, Math.floor(zoneH / 3))}px system-ui`;
-          ctx.textAlign = 'center';
-          ctx.textBaseline = 'middle';
-          ctx.fillText('🔒 KONTAK TERPROTEKSI LOXER', cW / 2, zoneY + zoneH / 2 - 8);
-          ctx.fillStyle = '#94a3b8';
-          ctx.font = `600 ${Math.min(10, Math.floor(zoneH / 4))}px system-ui`;
-          ctx.fillText('Rekrutmen wajib melalui platform LOXER.id', cW / 2, zoneY + zoneH / 2 + 10);
-        }
 
         resolve(canvas.toDataURL('image/jpeg', 0.85));
       } catch (err) {

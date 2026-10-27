@@ -64,7 +64,8 @@ Tugas Anda:
    - "IKLAN_LOKER": Perusahaan, toko, pemilik usaha, atau perorangan yang membuka dan merekrut lowongan pekerjaan.
    - "SPAM": Postingan pinjaman online (pinjol), judi online, investasi bodong, hoax, atau konten di luar konteks loker/kerja.
 3. Mengekstrak data sedetail mungkin. Jika teks pada gambar CV mencantumkan nama, nomor HP/WA, domisili, sekolah/ijazah, pengalaman, atau keahlian, WAJIB dimasukkan ke properti "candidate".
-4. Menghasilkan output HANYA berupa JSON murni tanpa markdown, tanpa backtick \`\`\`, sesuai skema berikut:
+4. Deteksi "contact_boxes": Array koordinat [ [ymin, xmin, ymax, xmax], ... ] skala 0-1000 dari SELURUH TEKS NILAI KONTAK (nomor HP, WA, email, link pendaftaran eksternal, akun media sosial). ATURAN KETAT: Hanya bungkus teks nilai kontak (JANGAN menyertakan label seperti Email:, No HP:, Link:, dll).
+5. Menghasilkan output HANYA berupa JSON murni tanpa markdown, tanpa backtick ```, sesuai skema berikut:
 
 {
   "category": "PELAMAR_KERJA" | "IKLAN_LOKER" | "SPAM",
@@ -77,7 +78,8 @@ Tugas Anda:
     "headline": "Posisi/bidang yang diminati",
     "education": [{"school_name": "Nama Sekolah/Kampus", "degree": "SMP/SMA/S1"}],
     "experience": [{"position": "Nama Pekerjaan", "period": "Tahun/Durasi"}],
-    "skills": ["Skill 1", "Skill 2"]
+    "skills": ["Skill 1", "Skill 2"],
+    "contact_boxes": [[340, 70, 520, 410]]
   },
   "job_posting": {
     "title": "Judul Posisi Lowongan",
@@ -85,7 +87,8 @@ Tugas Anda:
     "contact_phone": "Nomor WhatsApp pelamar/admin loker",
     "location_city": "Kota penempatan kerja",
     "requirements": "Kualifikasi dan syarat",
-    "job_type": "full-time" | "part-time" | "freelance" | "harian"
+    "job_type": "full-time" | "part-time" | "freelance" | "harian",
+    "contact_boxes": [[628, 339, 647, 661]]
   },
   "ai_summary": "Ringkasan analisis AI mengenai isi postingan"
 }`;
@@ -210,6 +213,7 @@ Tugas Anda:
           education: Array.isArray(parsed.candidate?.education) ? parsed.candidate.education : [],
           experience: Array.isArray(parsed.candidate?.experience) ? parsed.candidate.experience : [],
           skills: Array.isArray(parsed.candidate?.skills) ? parsed.candidate.skills : [],
+          contact_boxes: Array.isArray(parsed.candidate?.contact_boxes) ? parsed.candidate.contact_boxes : [],
         },
         job_posting: {
           title: parsed.job_posting?.title || '',
@@ -218,6 +222,7 @@ Tugas Anda:
           location_city: parsed.job_posting?.location_city || 'Cimahi/Bandung',
           requirements: parsed.job_posting?.requirements || '',
           job_type: parsed.job_posting?.job_type || 'full-time',
+          contact_boxes: Array.isArray(parsed.job_posting?.contact_boxes) ? parsed.job_posting.contact_boxes : [],
         },
         ai_summary: parsed.ai_summary || 'Ekstraksi otomatis oleh AI Vision Loxer',
         raw_ai_response: rawContent,

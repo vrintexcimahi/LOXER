@@ -103,6 +103,37 @@ export default async function handler(req, res) {
       return;
     }
 
+    let finalPosterUrl = poster_url || '';
+    if (finalPosterUrl.startsWith('data:image/') || (finalPosterUrl.length > 500 && !finalPosterUrl.startsWith('/uploads/'))) {
+      try {
+        const fs = await import('node:fs');
+        const path = await import('node:path');
+        const { execSync } = await import('node:child_process');
+        const POSTERS_DEST_DIR = path.resolve('public/uploads/posters');
+        if (!fs.existsSync(POSTERS_DEST_DIR)) {
+          fs.mkdirSync(POSTERS_DEST_DIR, { recursive: true });
+        }
+        const b64Data = finalPosterUrl.replace(/^data:image\/\w+;base64,/, '');
+        const imgBuf = Buffer.from(b64Data, 'base64');
+        const filename = `${Date.now()}-${crypto.randomBytes(4).toString('hex')}.jpg`;
+        const destPath = path.join(POSTERS_DEST_DIR, filename);
+        fs.writeFileSync(destPath, imgBuf);
+
+        try {
+          const boxes = body.contact_boxes;
+          const boxesArg = Array.isArray(boxes) && boxes.length > 0 ? JSON.stringify(boxes).replace(/"/g, '\\"') : '';
+          const cmd = boxesArg
+            ? `python scripts/censor_single_poster.py "${destPath}" --boxes "${boxesArg}"`
+            : `python scripts/censor_single_poster.py "${destPath}"`;
+          execSync(cmd, { stdio: 'ignore' });
+        } catch {}
+
+        finalPosterUrl = `/uploads/posters/${filename}`;
+      } catch (errSave) {
+        console.warn('[publish-smart-job] Gagal menyimpan file poster:', errSave.message);
+      }
+    }
+
     const cleanCompName = String(company_name).trim();
 
     // 1. Find or create company
@@ -175,7 +206,7 @@ export default async function handler(req, res) {
       requirements: finalRequirements,
       benefits: benefits || '',
       application_url: application_url || '',
-      poster_url: poster_url || '',
+      poster_url: finalPosterUrl || '',
       quota: parseInt(quota || '1', 10) || 1,
       status: 'active',
       expires_at: expiryDate.toISOString(),

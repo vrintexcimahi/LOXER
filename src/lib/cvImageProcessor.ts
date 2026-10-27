@@ -440,56 +440,39 @@ export async function generateBlurredCvImage(
           const rawY2 = (ymax / 1000) * targetH;
           const rawX2 = (xmax / 1000) * targetW;
 
-          const pad = 8;
+          const pad = 2;
           const bx = Math.max(0, Math.floor(rawX1 - pad));
           const by = Math.max(0, Math.floor(rawY1 - pad));
           const bw = Math.min(targetW - bx, Math.ceil(rawX2 - rawX1 + pad * 2));
           const bh = Math.min(targetH - by, Math.ceil(rawY2 - rawY1 + pad * 2));
 
-          if (bw <= 5 || bh <= 5) continue;
+          if (bw <= 4 || bh <= 4) continue;
 
-          // Step 1: Irreversible Pixelation Blur
-          const subW = Math.max(4, Math.floor(bw / 12));
-          const subH = Math.max(4, Math.floor(bh / 12));
+          // Step 1: Precision Multi-pass Blur (Smooth text obliteration preserving background tone)
+          const subW = Math.max(3, Math.floor(bw / 10));
+          const subH = Math.max(3, Math.floor(bh / 10));
           const subCanvas = document.createElement('canvas');
           subCanvas.width = subW;
           subCanvas.height = subH;
           const subCtx = subCanvas.getContext('2d');
           if (subCtx) {
+            subCtx.imageSmoothingEnabled = true;
             subCtx.drawImage(canvas, bx, by, bw, bh, 0, 0, subW, subH);
             ctx.save();
             ctx.imageSmoothingEnabled = true;
+            // Draw blurred downsampled image back
             ctx.drawImage(subCanvas, 0, 0, subW, subH, bx, by, bw, bh);
+
+            // Second pass for ultra-smooth frosted blur
+            ctx.filter = 'blur(3px)';
+            ctx.drawImage(canvas, bx, by, bw, bh, bx, by, bw, bh);
+            ctx.filter = 'none';
+
+            // Clean subtle frosted finish
+            ctx.fillStyle = 'rgba(255, 255, 255, 0.15)';
+            ctx.fillRect(bx, by, bw, bh);
             ctx.restore();
           }
-
-          // Step 2: Frosted privacy overlay block
-          ctx.save();
-          ctx.fillStyle = 'rgba(15, 23, 42, 0.90)';
-          ctx.fillRect(bx, by, bw, bh);
-
-          ctx.strokeStyle = 'rgba(56, 189, 248, 0.65)';
-          ctx.lineWidth = 1.5;
-          ctx.strokeRect(bx, by, bw, bh);
-
-          // Step 3: Security text banner
-          ctx.fillStyle = '#38bdf8';
-          const fontSize = Math.max(10, Math.min(13, Math.floor(bh / 4)));
-          ctx.font = `bold ${fontSize}px system-ui, -apple-system, sans-serif`;
-          ctx.textAlign = 'center';
-          ctx.textBaseline = 'middle';
-
-          const centerY = by + bh / 2;
-          if (bh >= 36) {
-            ctx.fillText('🔒 KONTAK TERPROTEKSI LOXER', bx + bw / 2, centerY - 8);
-            ctx.fillStyle = '#94a3b8';
-            ctx.font = `600 ${Math.max(9, fontSize - 2)}px system-ui, -apple-system, sans-serif`;
-            ctx.fillText('Perekrutan Wajib di Aplikasi', bx + bw / 2, centerY + 8);
-          } else {
-            ctx.fillText('🔒 KONTAK TERPROTEKSI', bx + bw / 2, centerY);
-          }
-
-          ctx.restore();
         }
 
         resolve(canvas.toDataURL('image/jpeg', 0.85));

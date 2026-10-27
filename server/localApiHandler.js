@@ -4524,6 +4524,38 @@ async function handleAdminPublishSmartJob(req, res) {
       return sendJson(res, 400, { message: 'Poster lowongan wajib disertakan sebelum dipublikasikan.' });
     }
 
+    let finalPosterUrl = poster_url || '';
+    if (finalPosterUrl.startsWith('data:image/') || (finalPosterUrl.length > 500 && !finalPosterUrl.startsWith('/uploads/'))) {
+      try {
+        const { execSync } = await import('node:child_process');
+        const POSTERS_DEST_DIR = path.resolve('public/uploads/posters');
+        if (!fs.existsSync(POSTERS_DEST_DIR)) {
+          fs.mkdirSync(POSTERS_DEST_DIR, { recursive: true });
+        }
+        const b64Data = finalPosterUrl.replace(/^data:image\/\w+;base64,/, '');
+        const imgBuf = Buffer.from(b64Data, 'base64');
+        const filename = `${Date.now()}-${crypto.randomBytes(4).toString('hex')}.jpg`;
+        const destPath = path.join(POSTERS_DEST_DIR, filename);
+        fs.writeFileSync(destPath, imgBuf);
+
+        // Run precision contact censor
+        try {
+          const boxes = body.contact_boxes;
+          const boxesArg = Array.isArray(boxes) && boxes.length > 0 ? JSON.stringify(boxes).replace(/"/g, '\\"') : '';
+          const cmd = boxesArg
+            ? `python scripts/censor_single_poster.py "${destPath}" --boxes "${boxesArg}"`
+            : `python scripts/censor_single_poster.py "${destPath}"`;
+          execSync(cmd, { stdio: 'ignore' });
+        } catch (errCensor) {
+          console.warn('[handleAdminPublishSmartJob] Warning saat censor poster:', errCensor.message);
+        }
+
+        finalPosterUrl = `/uploads/posters/${filename}`;
+      } catch (errSave) {
+        console.warn('[handleAdminPublishSmartJob] Gagal menyimpan file poster:', errSave.message);
+      }
+    }
+
     const cleanCompName = String(company_name).trim();
     let company = queryOne('SELECT id, name FROM companies WHERE LOWER(name) = LOWER(?)', [cleanCompName]);
 
@@ -4617,7 +4649,7 @@ async function handleAdminPublishSmartJob(req, res) {
         finalRequirements,
         benefits || '',
         safeAppUrl || '',
-        poster_url || '',
+        finalPosterUrl || '',
         parseInt(quota || '1', 10) || 1,
         expiresAt,
         now,
