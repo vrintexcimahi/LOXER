@@ -198,9 +198,15 @@ for (let i = 0; i < targetBatch.length; i++) {
     const destPosterPath = path.join(POSTERS_DEST_DIR, destPosterName);
     fs.copyFileSync(srcPath, destPosterPath);
 
-    // Jalankan sensor privasi visual
+    // Jalankan sensor privasi visual presisi pada teks kontak
     try {
-      execSync(`python scripts/censor_single_poster.py "${destPosterPath}"`, { stdio: 'ignore' });
+      if (Array.isArray(jobData.contact_boxes) && jobData.contact_boxes.length > 0) {
+        const boxesJson = JSON.stringify(jobData.contact_boxes);
+        const escaped = boxesJson.replace(/"/g, '\\"');
+        execSync(`python scripts/censor_single_poster.py "${destPosterPath}" --boxes "${escaped}"`, { stdio: 'inherit' });
+      } else {
+        execSync(`python scripts/censor_single_poster.py "${destPosterPath}"`, { stdio: 'inherit' });
+      }
     } catch (e) {
       console.warn('   ⚠️ Gagal sensor gambar visual:', e.message);
     }
