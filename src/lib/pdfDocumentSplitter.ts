@@ -380,6 +380,7 @@ export async function censorFullPage(imageBase64: string, docClass: DocumentClas
           ctx.strokeStyle = 'rgba(56,189,248,0.3)';
           ctx.lineWidth = 1;
           ctx.strokeRect(0, zoneY, cW, zoneH);
+        }
 
         resolve(canvas.toDataURL('image/jpeg', 0.85));
       } catch (err) {
