@@ -1,4 +1,4 @@
-import { MapPin, Send, Eye, ShieldCheck, Pin, Lock, ArrowUpRight } from 'lucide-react';
+import { MapPin, Send, Eye, ShieldCheck, Pin, Lock, ArrowUpRight, BadgeCheck } from 'lucide-react';
 import { TalentMarketplacePost } from '../../lib/types';
 import { getDefaultPixarAvatar } from '../../lib/avatarService';
 
@@ -25,6 +25,12 @@ export default function TalentCard({ talent, onSelect, onOfferJob, featured = fa
   const fullName = talent.seeker_profiles?.full_name || talent.headline.split(' ')[0] || 'Kandidat';
   const photoUrl = talent.photo_url || talent.seeker_profiles?.photo_url;
   const currentDisplayUrl = photoUrl;
+  const isVerified = Boolean(
+    talent.is_verified ||
+    talent.seeker_profiles?.is_verified ||
+    talent.verification_status === 'fully_verified' ||
+    talent.badge === 'TERVERIFIKASI'
+  );
 
   const badgeTheme =
     talent.badge === 'TOP TALENT' || talent.badge === 'REKOMENDASI'
@@ -86,6 +92,10 @@ export default function TalentCard({ talent, onSelect, onOfferJob, featured = fa
             <div className="flex h-5 w-5 sm:h-6 sm:w-6 items-center justify-center rounded-full bg-cyan-500/30 border border-cyan-400/50 text-cyan-300 shadow-md">
               <Pin className="h-2.5 w-2.5 sm:h-3 sm:w-3" />
             </div>
+          ) : isVerified ? (
+            <div className="flex h-5 w-5 sm:h-6 sm:w-6 items-center justify-center rounded-full bg-sky-500/25 border border-sky-400/50 text-sky-300 shadow-sm" title="Pelamar Terverifikasi Berkas Resmi">
+              <BadgeCheck className="h-3 w-3 sm:h-3.5 sm:w-3.5 text-sky-400" />
+            </div>
           ) : (
             <div className="flex h-5 w-5 sm:h-6 sm:w-6 items-center justify-center rounded-full bg-slate-900/80 border border-white/20 text-slate-300 shadow-sm">
               <ShieldCheck className="h-2.5 w-2.5 sm:h-3 sm:w-3 text-cyan-400" />
@@ -126,9 +136,16 @@ export default function TalentCard({ talent, onSelect, onOfferJob, featured = fa
         <div>
           {/* Candidate Name & Title */}
           <div className="cursor-pointer" onClick={() => onSelect(talent)}>
-            <h3 className="text-xs sm:text-base font-extrabold text-slate-900 dark:text-white tracking-tight sm:tracking-wide uppercase hover:text-cyan-600 dark:hover:text-cyan-400 transition-colors line-clamp-1">
-              {fullName}
-            </h3>
+            <div className="flex items-center gap-1.5">
+              <h3 className="text-xs sm:text-base font-extrabold text-slate-900 dark:text-white tracking-tight sm:tracking-wide uppercase hover:text-cyan-600 dark:hover:text-cyan-400 transition-colors line-clamp-1">
+                {fullName}
+              </h3>
+              {isVerified && (
+                <span className="shrink-0 text-sky-500 dark:text-sky-400" title="Pelamar Terverifikasi Berkas Resmi">
+                  <BadgeCheck className="h-4 w-4 fill-sky-500/20" />
+                </span>
+              )}
+            </div>
             <p className="mt-0.5 text-[10px] sm:text-xs font-medium text-slate-600 dark:text-slate-300 line-clamp-1 leading-snug">
               {talent.headline}
             </p>

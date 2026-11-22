@@ -59,7 +59,7 @@ html :is(.loxer-workspace, .loxer-landing) :is(.bg-sky-50, .bg-slate-950:not(.bo
 html :is(.loxer-landing, .loxer-workspace) .gradient-hero {
   background: transparent !important;
 }
-html :is(.loxer-workspace, .loxer-landing) :is(.bg-white, .bg-slate-950, [class*="bg-slate-900"], [class*="bg-slate-800"]).border,
+html :is(.loxer-workspace, .loxer-landing) :is(.bg-white, .bg-slate-950, [class*="bg-slate-900"], [class*="bg-slate-800"]).border:not(#cv-print-area):not(#cv-print-area *),
 html :is(.clay-role-card, .clay-search-bar, .clay-floating-tag, .clay-floating-bottom, .clay-button-secondary) {
   background: var(--glass-panel) !important;
   border-color: var(--app-border) !important;
@@ -68,22 +68,26 @@ html :is(.clay-role-card, .clay-search-bar, .clay-floating-tag, .clay-floating-b
   backdrop-filter: blur(14px) saturate(120%);
 }
 html:root:is(.dark, :not(.dark)) :is(.loxer-navbar, .loxer-mobile-nav, .loxer-bottom-nav, .loxer-mobile-menu, .loxer-footer),
-html:root:is(.dark, :not(.dark)) .loxer-workspace :is(.gradient-sidebar, nav[aria-label]) {
+html:root:is(.dark, :not(.dark)) .loxer-workspace .gradient-sidebar {
   background: var(--glass-chrome) !important;
   border-color: var(--app-border);
   box-shadow: inset 0 1px 0 #ffffff20, 0 4px 18px #12375618;
   -webkit-backdrop-filter: blur(20px) saturate(125%);
   backdrop-filter: blur(20px) saturate(125%);
 }
-html .loxer-workspace :is(input:not([type="checkbox"]):not([type="radio"]), select, textarea),
+html .loxer-workspace :is(input:not([type="checkbox"]):not([type="radio"]):not(.bg-transparent), select:not(.bg-transparent), textarea:not(.bg-transparent)),
 html .input-field {
   background: var(--glass-field);
   color: var(--app-text);
   border-color: var(--app-border);
   box-shadow: inset 0 1px 3px #193f6415;
 }
+html .loxer-workspace :is(input.bg-transparent, select.bg-transparent, textarea.bg-transparent) {
+  color: var(--app-text);
+}
 html .loxer-workspace :is(input, textarea)::placeholder { color: var(--app-text-muted); opacity: 1; }
-html .loxer-workspace select option { background: var(--app-surface); color: var(--app-text); }
+html:not(.dark) .loxer-workspace select option { background: #ffffff; color: #0f172a; }
+html.dark .loxer-workspace select option { background: #0f172a; color: #e2e8f0; }
 html .loxer-workspace table tbody tr:nth-child(odd) { background: var(--glass-field) !important; }
 html .loxer-workspace table tbody tr:nth-child(even) { background: var(--app-surface-soft) !important; }
 html .loxer-workspace table tbody tr:hover { background: var(--app-surface) !important; }
@@ -146,16 +150,30 @@ html:not(.dark) .loxer-workspace :is([class*="from-slate-950"], [class*="from-sl
   color: #334155 !important;
 }
 
-/* White text in cards/panels becomes crisp dark text, EXCEPT on solid/gradient colored action buttons */
-html:not(.dark) .loxer-workspace :is(.border, [class*="bg-slate-"], [class*="bg-white"]) :is(p, span, div, label):not([class*="bg-gradient-"]):not([class*="bg-cyan-500"]):not([class*="bg-sky-500"]):not([class*="bg-blue-600"]):not([class*="bg-emerald-500"]):not([class*="bg-violet-600"]).text-white {
+/* Light mode sidebar header & active item contrast */
+html:not(.dark) .loxer-workspace .gradient-sidebar :is(.text-white, .text-slate-200, .text-slate-300) {
+  color: #0b2542;
+}
+html:not(.dark) .loxer-workspace :is(.sidebar-item-active, .sidebar-item-active-employer, .sidebar-item-active-freelancer, .sidebar-item-active-admin) {
+  background: var(--gradient-cta) !important;
+  border-left-color: #0284c7 !important;
+  color: #ffffff !important;
+  box-shadow: 0 4px 12px rgba(14, 165, 233, 0.25);
+}
+html:not(.dark) .loxer-workspace :is(.sidebar-item-active, .sidebar-item-active-employer, .sidebar-item-active-freelancer, .sidebar-item-active-admin) :is(span, svg) {
+  color: #ffffff !important;
+}
+
+/* White text in cards/panels becomes crisp dark text, EXCEPT on solid/gradient colored action buttons & CV sheet */
+html:not(.dark) .loxer-workspace :is(.border, [class*="bg-slate-"], [class*="bg-white"]):not(#cv-print-area) :is(p, span, div, label):not(#cv-print-area *):not([class*="bg-gradient-"]):not(.gradient-cta):not(.gradient-card):not(.bg-cyan-500):not(.bg-cyan-600):not(.bg-sky-500):not(.bg-sky-600):not(.bg-blue-500):not(.bg-blue-600):not(.bg-emerald-500):not(.bg-emerald-600):not(.bg-green-500):not(.bg-green-600):not(.bg-teal-600):not(.bg-violet-600):not(.bg-purple-600):not(.bg-indigo-600):not(.bg-rose-500):not(.bg-rose-600):not(.bg-red-500):not(.bg-red-600):not(.bg-amber-500):not(.bg-amber-600):not(.bg-slate-900).text-white {
   color: #0c2642;
 }
 
 /* Preserve crisp white text on colored action buttons and pills */
-html:not(.dark) .loxer-workspace :is(a, button):is([class*="bg-gradient-to-"], .bg-cyan-500, .bg-sky-500, .bg-blue-600, .bg-emerald-500, .bg-violet-600) {
+html:not(.dark) .loxer-workspace :is(a, button):is([class*="bg-gradient-to-"], .gradient-cta, .gradient-card, .bg-cyan-500, .bg-cyan-600, .bg-sky-500, .bg-sky-600, .bg-blue-500, .bg-blue-600, .bg-emerald-500, .bg-emerald-600, .bg-green-500, .bg-green-600, .bg-teal-600, .bg-violet-600, .bg-purple-600, .bg-indigo-600, .bg-rose-500, .bg-rose-600, .bg-red-500, .bg-red-600, .bg-amber-500, .bg-amber-600, .bg-slate-900) {
   color: #ffffff !important;
 }
-html:not(.dark) .loxer-workspace :is(a, button):is([class*="bg-gradient-to-"], .bg-cyan-500, .bg-sky-500, .bg-blue-600, .bg-emerald-500, .bg-violet-600) :is(span, p, svg) {
+html:not(.dark) .loxer-workspace :is(a, button):is([class*="bg-gradient-to-"], .gradient-cta, .gradient-card, .bg-cyan-500, .bg-cyan-600, .bg-sky-500, .bg-sky-600, .bg-blue-500, .bg-blue-600, .bg-emerald-500, .bg-emerald-600, .bg-green-500, .bg-green-600, .bg-teal-600, .bg-violet-600, .bg-purple-600, .bg-indigo-600, .bg-rose-500, .bg-rose-600, .bg-red-500, .bg-red-600, .bg-amber-500, .bg-amber-600, .bg-slate-900) :is(span, p, svg) {
   color: #ffffff !important;
 }
 
@@ -220,10 +238,13 @@ html:not(.dark) .loxer-workspace :is([class*="bg-slate-950/60"], [class*="bg-sla
   background-color: var(--glass-field);
   border-color: var(--app-border);
 }
-html:not(.dark) .loxer-workspace :is(input:not([type="checkbox"]):not([type="radio"]), select, textarea) {
+html:not(.dark) .loxer-workspace :is(input:not([type="checkbox"]):not([type="radio"]):not(.bg-transparent), select:not(.bg-transparent), textarea:not(.bg-transparent)) {
   background-color: #ffffff !important;
   color: #0f172a !important;
   border-color: #cbd5e1 !important;
+}
+html:not(.dark) .loxer-workspace :is(input.bg-transparent, select.bg-transparent, textarea.bg-transparent) {
+  color: #0f172a !important;
 }
 html:not(.dark) .loxer-workspace :is(input, textarea)::placeholder {
   color: #94a3b8 !important;

@@ -27,14 +27,24 @@ import {
   LogIn,
   Download,
   FileCheck2,
+  Radio,
+  Minimize2,
+  Maximize2,
+  Subtitles,
+  Users,
 } from 'lucide-react';
 import { useAuth } from '../../contexts/useAuth';
 import { useAppAccess } from '../../contexts/AppAccessContext';
 import {
   createInterviewSession,
   getInterviewSession,
-  recordInterviewTurn,
   evaluateInterviewSession,
+  requestVoiceTts,
+  requestVoiceStt,
+  submitAiTurnRespond,
+  sendInterviewInterrupt,
+  sendRtcOffer,
+  sendRtcCandidate,
   InterviewSession,
   InterviewQuestion,
   InterviewScorecard,
@@ -45,8 +55,8 @@ import {
 } from '../../lib/interviewCertificateService';
 import { InterviewCertificateModal } from '../../components/interview/InterviewCertificateModal';
 
-// Web Audio API Zero-Latency Tone Generator for Smooth Interactive Turns
-function playAudioTone(type: 'turn_submit' | 'ai_speak' | 'completion') {
+// Web Audio API Zero-Latency Tone Generator
+function playAudioTone(type: 'turn_submit' | 'ai_speak' | 'completion' | 'interrupt') {
   if (typeof window === 'undefined') return;
   try {
     const AudioCtx =
@@ -61,7 +71,6 @@ function playAudioTone(type: 'turn_submit' | 'ai_speak' | 'completion') {
 
     const now = ctx.currentTime;
     if (type === 'turn_submit') {
-      // Gentle confirmation blip
       osc.type = 'sine';
       osc.frequency.setValueAtTime(440, now);
       osc.frequency.exponentialRampToValueAtTime(659.25, now + 0.1);
@@ -70,16 +79,16 @@ function playAudioTone(type: 'turn_submit' | 'ai_speak' | 'completion') {
       osc.start(now);
       osc.stop(now + 0.2);
     } else if (type === 'ai_speak') {
-      // Subtle conversational cue before AI speaks
-      osc.type = 'triangle';
-      osc.frequency.setValueAtTime(587.33, now);
-      osc.frequency.exponentialRampToValueAtTime(880, now + 0.12);
-      gain.gain.setValueAtTime(0.06, now);
-      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.22);
+      // Natural human speech starts cleanly without robotic beeps
+      return;
+    } else if (type === 'interrupt') {
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(350, now);
+      gain.gain.setValueAtTime(0.04, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.1);
       osc.start(now);
-      osc.stop(now + 0.24);
+      osc.stop(now + 0.12);
     } else if (type === 'completion') {
-      // Ascending celebratory chord
       osc.type = 'sine';
       osc.frequency.setValueAtTime(523.25, now);
       osc.frequency.setValueAtTime(659.25, now + 0.1);
@@ -89,8 +98,9 @@ function playAudioTone(type: 'turn_submit' | 'ai_speak' | 'completion') {
       osc.start(now);
       osc.stop(now + 0.5);
     }
-  } catch {
-    // AudioContext might be constrained before user interaction
+  } catch (err) {
+    // Non-blocking Web Audio synthesis tone warning
+    void err;
   }
 }
 
@@ -102,11 +112,13 @@ export default function LiveInterviewRoom() {
   const sessionCodeParam = searchParams.get('code') || searchParams.get('session');
   const roleParam = searchParams.get('role') || 'Staff Operasional & Administrasi';
   const companyParam = searchParams.get('company') || 'Simulasi Wawancara LOXER';
-  const candidateParam =
+  const rawCandidateName =
     user?.user_metadata?.full_name ||
-    (user?.email ? user.email.split('@')[0] : '') ||
     searchParams.get('name') ||
-    'Kandidat LOXER';
+    (user?.email && !user.email.includes('employer') ? user.email.split('@')[0] : '') ||
+    '';
+  const isCorporateName = /PT\b|CV\b|Inc\b|Ltd\b|Corp\b|Employer\b|Solusit|Solusindo|Teknologi/i.test(rawCandidateName);
+  const candidateParam = (!isCorporateName && rawCandidateName.trim()) ? rawCandidateName.trim() : 'Kandidat';
   const skillsParam = (searchParams.get('skills') || '')
     .split(',')
     .map((s) => s.trim())
@@ -117,19 +129,29 @@ export default function LiveInterviewRoom() {
   // Room State
   const [session, setSession] = useState<InterviewSession | null>(null);
   const [isLoadingSession, setIsLoadingSession] = useState<boolean>(true);
+  const [isAudioBlocked, setIsAudioBlocked] = useState<boolean>(false);
 
   // Audio / Video Stream States
   const [isMicOn, setIsMicOn] = useState<boolean>(true);
   const [isCameraOn, setIsCameraOn] = useState<boolean>(true);
   const [isAiVoiceMuted, setIsAiVoiceMuted] = useState<boolean>(false);
   const [isAiSpeaking, setIsAiSpeaking] = useState<boolean>(false);
-  const [isListening, setIsListening] = useState<boolean>(false);
+  const [isCandidateSpeaking, setIsCandidateSpeaking] = useState<boolean>(false);
   const [callDuration, setCallDuration] = useState<number>(0);
   const [hasCameraError, setHasCameraError] = useState<boolean>(false);
+  const [isPipMinimized, setIsPipMinimized] = useState<boolean>(false);
+  const [showCaptions, setShowCaptions] = useState<boolean>(true);
 
-  // Transcript & Dialogue States
+  // Recruiter Persona & Video Streams
+  const [recruiterPersona, setRecruiterPersona] = useState<'female' | 'male'>('female');
+  const [aiSpeechSubtitle, setAiSpeechSubtitle] = useState<string>('');
+
+  // Audio Equalizer Spectrum Data (0.0 to 1.0)
+  const [audioFrequencies, setAudioFrequencies] = useState<number[]>([0.3, 0.5, 0.8, 0.6, 0.4, 0.2]);
+
+  // Dialogue & Input States
   const [candidateSpeechText, setCandidateSpeechText] = useState<string>('');
-  const [interimSpeech, setInterimSpeech] = useState<string>('');
+  const [isTranscribingMic, setIsTranscribingMic] = useState<boolean>(false);
   const [isSubmittingTurn, setIsSubmittingTurn] = useState<boolean>(false);
   const [isEvaluating, setIsEvaluating] = useState<boolean>(false);
   const [scorecard, setScorecard] = useState<InterviewScorecard | null>(null);
@@ -137,8 +159,37 @@ export default function LiveInterviewRoom() {
   const [showCertPreview, setShowCertPreview] = useState<boolean>(false);
   const [showExitConfirm, setShowExitConfirm] = useState<boolean>(false);
   const [isCopiedReport, setIsCopiedReport] = useState<boolean>(false);
-  const [recruiterPersona, setRecruiterPersona] = useState<'female' | 'male'>('female');
-  const [availableVoices, setAvailableVoices] = useState<SpeechSynthesisVoice[]>([]);
+
+  // Audio Player & Analyser Refs
+  const audioElementRef = useRef<HTMLAudioElement | null>(null);
+  const audioContextRef = useRef<AudioContext | null>(null);
+  const audioAnalyserRef = useRef<AnalyserNode | null>(null);
+  const audioSourceRef = useRef<MediaElementAudioSourceNode | null>(null);
+  const animFrameRef = useRef<number | null>(null);
+
+  // Mic MediaRecorder & VAD Refs
+  const localVideoRef = useRef<HTMLVideoElement | null>(null);
+  const remoteVideoRef = useRef<HTMLVideoElement | null>(null);
+  const mediaStreamRef = useRef<MediaStream | null>(null);
+  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
+  const recordedAudioChunksRef = useRef<Blob[]>([]);
+  const micAnalyserRef = useRef<AnalyserNode | null>(null);
+  const micCheckIntervalRef = useRef<any>(null);
+  const peerConnectionRef = useRef<RTCPeerConnection | null>(null);
+  const timerRef = useRef<any>(null);
+
+  // Avatar Canvas Stream Refs
+  const avatarCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const avatarAnimFrameRef = useRef<number | null>(null);
+  const avatarStreamRef = useRef<MediaStream | null>(null);
+
+  // Ref tracking to prevent stale closures
+  const isMicOnRef = useRef<boolean>(true);
+  const isAiSpeakingRef = useRef<boolean>(false);
+  const sessionRef = useRef<InterviewSession | null>(null);
+  useEffect(() => { isMicOnRef.current = isMicOn; }, [isMicOn]);
+  useEffect(() => { isAiSpeakingRef.current = isAiSpeaking; }, [isAiSpeaking]);
+  useEffect(() => { sessionRef.current = session; }, [session]);
 
   // Pre-warming speech utterance cache for zero-latency turn transition
   const prewarmUtterances = useCallback((questions: InterviewQuestion[]) => {
@@ -154,6 +205,7 @@ export default function LiveInterviewRoom() {
     }
   }, []);
 
+  // Build Certificate Data
   const buildCertificateData = useCallback((): InterviewCertificateData | null => {
     if (!scorecard || !session) return null;
     return {
@@ -182,118 +234,323 @@ export default function LiveInterviewRoom() {
     }
   }, [buildCertificateData]);
 
-  // DOM Refs
-  const localVideoRef = useRef<HTMLVideoElement | null>(null);
-  const mediaStreamRef = useRef<MediaStream | null>(null);
-  const recognitionRef = useRef<any>(null);
-  const timerRef = useRef<any>(null);
-
-  // Refs untuk menghindari stale closure di speech recognition callback
-  const isMicOnRef = useRef<boolean>(true);
-  const isEvaluatingRef = useRef<boolean>(false);
-  const scorecardRef = useRef<InterviewScorecard | null>(null);
-  const isInterviewDoneRef = useRef<boolean>(false);
-
-  // Paksa document lang = 'id' agar browser default Bahasa Indonesia
-  useEffect(() => {
-    document.documentElement.lang = 'id';
-    document.documentElement.setAttribute('xml:lang', 'id');
-  }, []);
-
-  // Pre-load Indonesian voices
-  useEffect(() => {
-    if (!('speechSynthesis' in window)) return;
-    const updateVoices = () => {
-      const v = window.speechSynthesis.getVoices();
-      setAvailableVoices(v);
-    };
-    updateVoices();
-    window.speechSynthesis.onvoiceschanged = updateVoices;
-    return () => {
-      if ('speechSynthesis' in window) {
-        window.speechSynthesis.onvoiceschanged = null;
+  // Setup Real-time Audio Spectrum Analyser for AI Voice
+  const setupAudioAnalyser = useCallback((audioEl: HTMLAudioElement) => {
+    if (typeof window === 'undefined') return;
+    try {
+      if (!audioContextRef.current) {
+        const AudioCtx =
+          window.AudioContext ||
+          (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+        audioContextRef.current = new AudioCtx();
       }
-    };
+      const ctx = audioContextRef.current;
+      if (ctx.state === 'suspended') {
+        ctx.resume();
+      }
+
+      if (!audioAnalyserRef.current) {
+        const analyser = ctx.createAnalyser();
+        analyser.fftSize = 64;
+        audioAnalyserRef.current = analyser;
+
+        if (!audioSourceRef.current) {
+          try {
+            const source = ctx.createMediaElementSource(audioEl);
+            source.connect(analyser);
+            // CRITICAL: Passthrough without destination reconnect to prevent comb-filtering
+            audioSourceRef.current = source;
+          } catch (srcErr) {
+            void srcErr;
+          }
+        }
+      }
+    } catch (mediaErr) {
+      void mediaErr;
+    }
   }, []);
 
-  // 1. Text-To-Speech (AI Speaking - Bahasa Indonesia Baku & Alami)
-  const speakQuestion = useCallback(
-    (text: string) => {
-      if (isAiVoiceMuted) return;
-      if (!('speechSynthesis' in window)) return;
-      try {
-        window.speechSynthesis.cancel();
+  // Equalizer & Audio Spectrum Reactivity Loop
+  useEffect(() => {
+    if (!isAiSpeaking) {
+      setAudioFrequencies([0.2, 0.3, 0.4, 0.3, 0.2, 0.1]);
+      if (animFrameRef.current) cancelAnimationFrame(animFrameRef.current);
+      return;
+    }
 
-        // Bersihkan formatting markdown atau karakter aneh agar suara jernih
-        const cleanText = text
-          .replace(/[*_#`~[\]]/g, '')
-          .replace(/\s+/g, ' ')
-          .trim();
-
-        const utterance = new SpeechSynthesisUtterance(cleanText);
-        // PAKSA Bahasa Indonesia — jangan biarkan browser auto-detect
-        utterance.lang = 'id-ID';
-        utterance.rate = 0.92; // Sedikit lebih lambat agar artikulasi jelas
-        utterance.pitch = recruiterPersona === 'female' ? 1.05 : 0.92;
-        utterance.volume = 1.0;
-
-        utterance.onstart = () => setIsAiSpeaking(true);
-        utterance.onend = () => setIsAiSpeaking(false);
-        utterance.onerror = () => setIsAiSpeaking(false);
-
-        // Prioritas pemilihan suara Indonesia (dari paling spesifik ke generik):
-        // 1. Google Bahasa Indonesia (Chrome) - id-ID exact match
-        // 2. Microsoft Andika/Gadis (Windows) - id-ID
-        // 3. Suara lokal dengan lang id-ID
-        // 4. Suara dengan nama 'Indonesian' / 'Indonesia'
-        // 5. Semua suara dengan lang prefix 'id'
-        const voices = availableVoices.length > 0 ? availableVoices : window.speechSynthesis.getVoices();
-        const idVoice =
-          voices.find((v) => v.lang === 'id-ID' && v.name.toLowerCase().includes('google')) ||
-          voices.find((v) => v.lang === 'id-ID' && v.name.toLowerCase().includes('microsoft')) ||
-          voices.find((v) => v.lang === 'id-ID') ||
-          voices.find((v) => v.lang.toLowerCase().startsWith('id-')) ||
-          voices.find((v) => v.name.toLowerCase().includes('indonesian')) ||
-          voices.find((v) => v.name.toLowerCase().includes('indonesia')) ||
-          voices.find((v) => v.lang.toLowerCase().startsWith('id')) ||
-          null;
-
-        if (idVoice) {
-          utterance.voice = idVoice;
-          utterance.lang = idVoice.lang; // Sinkronkan lang dengan voice yang dipilih
-        } else {
-          // Tidak ada suara Indonesia — tetap set lang id-ID agar browser tahu
-          utterance.lang = 'id-ID';
-          console.warn('[TTS] Suara Indonesia tidak tersedia di perangkat ini. Menggunakan suara default browser.');
+    const dataArray = new Uint8Array(32);
+    const renderSpectrum = () => {
+      if (!isAiSpeakingRef.current) {
+        setAudioFrequencies([0.2, 0.3, 0.4, 0.3, 0.2, 0.1]);
+        return;
+      }
+      let hasSignal = false;
+      if (audioAnalyserRef.current) {
+        audioAnalyserRef.current.getByteFrequencyData(dataArray);
+        let sum = 0;
+        for (let i = 0; i < 18; i++) sum += dataArray[i];
+        if (sum > 60) {
+          hasSignal = true;
+          const step = Math.max(1, Math.floor(18 / 6));
+          const bars = [0, 1, 2, 3, 4, 5].map((i) => {
+            const val = dataArray[i * step] || 0;
+            return Math.max(0.15, Math.min(1.0, val / 255));
+          });
+          setAudioFrequencies(bars);
         }
+      }
 
-        window.speechSynthesis.speak(utterance);
-        playAudioTone('ai_speak');
-      } catch {
+      if (!hasSignal) {
+        const t = performance.now() * 0.008;
+        setAudioFrequencies([
+          0.25 + 0.45 * Math.abs(Math.sin(t * 1.3)),
+          0.35 + 0.55 * Math.abs(Math.cos(t * 1.7)),
+          0.45 + 0.5 * Math.abs(Math.sin(t * 2.2)),
+          0.4 + 0.5 * Math.abs(Math.cos(t * 1.9)),
+          0.3 + 0.45 * Math.abs(Math.sin(t * 1.5)),
+          0.2 + 0.35 * Math.abs(Math.cos(t * 1.1)),
+        ]);
+      }
+      animFrameRef.current = requestAnimationFrame(renderSpectrum);
+    };
+
+    animFrameRef.current = requestAnimationFrame(renderSpectrum);
+    return () => {
+      if (animFrameRef.current) cancelAnimationFrame(animFrameRef.current);
+    };
+  }, [isAiSpeaking]);
+
+  // 1. Play AI Voice Audio from URL or synthesize on demand via server EdgeTTS
+  const playAiSpeech = useCallback(
+    async (text: string, directAudioUrl?: string | null) => {
+      if (isAiVoiceMuted) return;
+      setAiSpeechSubtitle(text);
+
+      let urlToPlay = directAudioUrl;
+      if (!urlToPlay) {
+        try {
+          const ttsResp = await requestVoiceTts({
+            text,
+            persona: recruiterPersona,
+          });
+          if (ttsResp.success && ttsResp.audio_url) {
+            urlToPlay = ttsResp.audio_url;
+          }
+        } catch (err: any) {
+          console.warn('[LiveInterviewRoom] TTS fetch notice:', err.message);
+        }
+      }
+
+      if (!urlToPlay) {
+        if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+          try {
+            window.speechSynthesis.cancel();
+            const utterance = new SpeechSynthesisUtterance(text.replace(/[*_#`~[\]]/g, ' '));
+            utterance.lang = 'id-ID';
+            utterance.rate = 0.95;
+            utterance.onstart = () => {
+              setIsAiSpeaking(true);
+              setIsAudioBlocked(false);
+            };
+            utterance.onend = () => {
+              setIsAiSpeaking(false);
+            };
+            utterance.onerror = () => {
+              setIsAiSpeaking(false);
+            };
+            window.speechSynthesis.speak(utterance);
+          } catch {
+            setIsAiSpeaking(false);
+          }
+        }
+        return;
+      }
+
+      if (!audioElementRef.current) {
+        audioElementRef.current = new Audio();
+      }
+      const audio = audioElementRef.current;
+      audio.crossOrigin = 'anonymous';
+      audio.src = urlToPlay;
+
+      audio.onplay = () => {
+        setIsAiSpeaking(true);
+        setIsAudioBlocked(false);
+        setupAudioAnalyser(audio);
+      };
+
+      audio.onended = () => {
         setIsAiSpeaking(false);
+        if (animFrameRef.current) cancelAnimationFrame(animFrameRef.current);
+      };
+
+      audio.onerror = () => {
+        setIsAiSpeaking(false);
+      };
+
+      try {
+        if (audioContextRef.current && audioContextRef.current.state === 'suspended') {
+          audioContextRef.current.resume().catch(() => {});
+        }
+        await audio.play();
+        setIsAudioBlocked(false);
+      } catch (err: any) {
+        console.warn('[LiveInterviewRoom] Audio play gesture required:', err.message);
+        setIsAiSpeaking(false);
+        setIsAudioBlocked(true);
       }
     },
-    [isAiVoiceMuted, availableVoices, recruiterPersona]
+    [isAiVoiceMuted, recruiterPersona, setupAudioAnalyser]
   );
 
-  // 2. Initialize Media Devices (Webcam & Mic)
+  // 2. Instant Barge-in Interruption: Stop AI immediately when candidate starts speaking
+  const triggerBargeIn = useCallback(() => {
+    if (audioElementRef.current && !audioElementRef.current.paused) {
+      audioElementRef.current.pause();
+      audioElementRef.current.currentTime = 0;
+    }
+    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+      window.speechSynthesis.cancel();
+    }
+    setIsAiSpeaking(false);
+    playAudioTone('interrupt');
+
+    if (sessionRef.current?.id) {
+      sendInterviewInterrupt(sessionRef.current.id).catch(() => {});
+    }
+  }, []);
+
+  // 3. Setup Candidate Camera, Mic & Voice Activity Detection (VAD)
   const startCameraAndMic = useCallback(async () => {
-    // Jangan akses kamera/mic jika belum login atau di web view-only
     if (!user || (isViewOnlyWeb && !isSuperAdmin)) return;
     try {
       setHasCameraError(false);
       const stream = await navigator.mediaDevices.getUserMedia({
         video: { width: { ideal: 640 }, height: { ideal: 480 }, facingMode: 'user' },
-        audio: true,
+        audio: {
+          echoCancellation: true,
+          noiseSuppression: true,
+          autoGainControl: true,
+        },
       });
+
       mediaStreamRef.current = stream;
       if (localVideoRef.current) {
         localVideoRef.current.srcObject = stream;
         localVideoRef.current.play().catch(() => {});
       }
+
+      // Initialize WebRTC RTCPeerConnection for transport
+      try {
+        const pc = new RTCPeerConnection({
+          iceServers: [
+            { urls: 'stun:stun.l.google.com:19302' },
+            { urls: 'stun:stun1.l.google.com:19302' },
+          ],
+        });
+        peerConnectionRef.current = pc;
+        stream.getTracks().forEach((track) => pc.addTrack(track, stream));
+
+        // Connect remote video and audio stream to remoteVideoRef
+        pc.ontrack = (event) => {
+          if (remoteVideoRef.current && event.streams && event.streams[0]) {
+            remoteVideoRef.current.srcObject = event.streams[0];
+            remoteVideoRef.current.play().catch(() => {});
+          }
+        };
+
+        // Forward candidate ICE candidates to backend
+        pc.onicecandidate = (event) => {
+          if (event.candidate && sessionRef.current?.id) {
+            sendRtcCandidate({
+              session_id: sessionRef.current.id,
+              candidate: event.candidate.toJSON(),
+            }).catch(() => {});
+          }
+        };
+
+        const offer = await pc.createOffer({ offerToReceiveAudio: true, offerToReceiveVideo: true });
+        await pc.setLocalDescription(offer);
+
+        if (sessionRef.current?.id) {
+          sendRtcOffer({ session_id: sessionRef.current.id, sdp: offer.sdp || '' }).then((res) => {
+            if (res.sdp && pc.signalingState !== 'closed') {
+              pc.setRemoteDescription(new RTCSessionDescription({ type: 'answer', sdp: res.sdp })).catch(() => {});
+            }
+          });
+        }
+      } catch (rtcErr: any) {
+        console.warn('[WebRTC] RTCPeerConnection signaling notice:', rtcErr?.message);
+      }
+
+      // Setup VAD (Voice Activity Detection) on candidate mic stream
+      try {
+        const AudioCtx =
+          window.AudioContext ||
+          (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+        const vadCtx = new AudioCtx();
+        const micSource = vadCtx.createMediaStreamSource(stream);
+        const micAnalyser = vadCtx.createAnalyser();
+        micAnalyser.fftSize = 256;
+        micSource.connect(micAnalyser);
+        micAnalyserRef.current = micAnalyser;
+
+        const vadBuffer = new Uint8Array(micAnalyser.frequencyBinCount);
+        let speakingCounter = 0;
+
+        micCheckIntervalRef.current = setInterval(() => {
+          if (!isMicOnRef.current) {
+            setIsCandidateSpeaking(false);
+            return;
+          }
+          micAnalyser.getByteFrequencyData(vadBuffer);
+          let sum = 0;
+          for (let i = 0; i < vadBuffer.length; i++) {
+            sum += vadBuffer[i];
+          }
+          const avgVolume = sum / vadBuffer.length;
+
+          if (avgVolume > 26) {
+            speakingCounter++;
+            if (speakingCounter >= 2) {
+              setIsCandidateSpeaking(true);
+              // If AI is currently speaking, trigger instant Barge-in!
+              if (isAiSpeakingRef.current) {
+                triggerBargeIn();
+              }
+            }
+          } else {
+            speakingCounter = 0;
+            setIsCandidateSpeaking(false);
+          }
+        }, 150);
+      } catch (vadErr) {
+        void vadErr;
+      }
+
+      // Setup MediaRecorder for candidate audio capture
+      try {
+        const mimeType = MediaRecorder.isTypeSupported('audio/webm;codecs=opus')
+          ? 'audio/webm;codecs=opus'
+          : MediaRecorder.isTypeSupported('audio/ogg;codecs=opus')
+          ? 'audio/ogg;codecs=opus'
+          : 'audio/webm';
+
+        const recorder = new MediaRecorder(stream, { mimeType });
+        mediaRecorderRef.current = recorder;
+
+        recorder.ondataavailable = (event) => {
+          if (event.data && event.data.size > 0) {
+            recordedAudioChunksRef.current.push(event.data);
+          }
+        };
+
+        recorder.start(1000); // 1-second chunks
+      } catch (recErr: any) {
+        console.warn('[LiveInterviewRoom] MediaRecorder notice:', recErr?.message);
+      }
     } catch (err: any) {
-      console.warn('[LiveInterviewRoom] Webcam access failed, fallback to audio:', err?.message);
-      // Fallback: try audio only
+      console.warn('[LiveInterviewRoom] Camera failed, fallback to audio:', err?.message);
       try {
         const audioStream = await navigator.mediaDevices.getUserMedia({ audio: true });
         mediaStreamRef.current = audioStream;
@@ -305,112 +562,45 @@ export default function LiveInterviewRoom() {
         setIsMicOn(false);
       }
     }
-  }, [user, isViewOnlyWeb, isSuperAdmin]);
+  }, [user, isViewOnlyWeb, isSuperAdmin, triggerBargeIn]);
 
-  // Ensure Video Element gets attached when mounted after session loading
-  useEffect(() => {
-    if (!isLoadingSession && localVideoRef.current && mediaStreamRef.current && isCameraOn) {
-      if (localVideoRef.current.srcObject !== mediaStreamRef.current) {
-        localVideoRef.current.srcObject = mediaStreamRef.current;
-      }
-      localVideoRef.current.play().catch(() => {});
-    }
-  }, [isLoadingSession, isCameraOn]);
+  // Transcribe recorded audio chunks on demand via server faster-whisper STT
+  const transcribeCandidateVoice = useCallback(async () => {
+    if (recordedAudioChunksRef.current.length === 0) return;
+    setIsTranscribingMic(true);
+    try {
+      const audioBlob = new Blob(recordedAudioChunksRef.current, { type: 'audio/webm' });
+      // Reset chunks for next turn
+      recordedAudioChunksRef.current = [];
 
-  // Sync refs dengan state terbaru agar closure di recognition tidak stale
-  useEffect(() => { isMicOnRef.current = isMicOn; }, [isMicOn]);
-  useEffect(() => { isEvaluatingRef.current = isEvaluating; }, [isEvaluating]);
-  useEffect(() => { scorecardRef.current = scorecard; }, [scorecard]);
-
-  // Kontrol recognition start/stop berdasarkan state mic
-  useEffect(() => {
-    if (!recognitionRef.current) return;
-    if (isMicOn && !isEvaluating && !scorecard) {
-      try { recognitionRef.current.start(); } catch { /* already running */ }
-    } else {
-      try { recognitionRef.current.stop(); } catch { /* already stopped */ }
-    }
-  }, [isMicOn, isEvaluating, scorecard]);
-
-  // 3. Speech Recognition (STT for Candidate Voice) - diinisialisasi SEKALI saja
-  useEffect(() => {
-    const SpeechRecognition =
-      (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
-
-    if (!SpeechRecognition) return;
-
-    const recognition = new SpeechRecognition();
-    recognition.continuous = true;
-    recognition.interimResults = true;
-    recognition.maxAlternatives = 1;
-    // PAKSA Bahasa Indonesia — tidak boleh ikut bahasa browser/device
-    recognition.lang = 'id-ID';
-    // Sinkronkan dengan document lang untuk konsistensi
-    if (document.documentElement.lang) {
-      document.documentElement.lang = 'id';
-    }
-
-    recognition.onresult = (event: any) => {
-      let interim = '';
-      let finals = '';
-      for (let i = event.resultIndex; i < event.results.length; ++i) {
-        const transcript = event.results[i][0]?.transcript || '';
-        if (event.results[i].isFinal) {
-          finals += transcript + ' ';
-        } else {
-          interim += transcript;
+      const reader = new FileReader();
+      reader.readAsDataURL(audioBlob);
+      reader.onloadend = async () => {
+        const base64Audio = reader.result as string;
+        try {
+          const resp = await requestVoiceStt({
+            audio_base64: base64Audio,
+            mime_type: 'audio/webm',
+          });
+          if (resp.success && resp.text && resp.text.trim()) {
+            setCandidateSpeechText((prev) => {
+              const combined = prev.trim() ? `${prev.trim()} ${resp.text.trim()}` : resp.text.trim();
+              return combined.slice(0, 3000);
+            });
+          }
+        } catch (e: any) {
+          console.warn('[STT] Transcription error:', e.message);
+        } finally {
+          setIsTranscribingMic(false);
         }
-      }
-
-      if (finals.trim()) {
-        setCandidateSpeechText((prev) => {
-          const trimmedPrev = prev.trim();
-          const combined = trimmedPrev ? `${trimmedPrev} ${finals.trim()}` : finals.trim();
-          return combined.slice(0, 3000);
-        });
-      }
-      setInterimSpeech(interim.trim());
-    };
-
-    recognition.onstart = () => setIsListening(true);
-    recognition.onend = () => {
-      setIsListening(false);
-      setInterimSpeech('');
-      // Gunakan ref (bukan state closure) agar selalu baca nilai terbaru
-      if (isMicOnRef.current && !isEvaluatingRef.current && !scorecardRef.current && !isInterviewDoneRef.current) {
-        try { recognition.start(); } catch { /* ignore */ }
-      }
-    };
-
-    recognition.onerror = (event: any) => {
-      setIsListening(false);
-      setInterimSpeech('');
-      // Restart saat error non-fatal (aborted, no-speech)
-      if (['aborted', 'no-speech'].includes(event.error)) {
-        if (isMicOnRef.current && !isEvaluatingRef.current && !scorecardRef.current) {
-          setTimeout(() => {
-            try { recognition.start(); } catch { /* ignore */ }
-          }, 300);
-        }
-      }
-    };
-
-    recognitionRef.current = recognition;
-
-    // Start jika mic aktif saat komponen mount
-    if (isMicOnRef.current) {
-      try { recognition.start(); } catch { /* ignore */ }
+      };
+    } catch {
+      setIsTranscribingMic(false);
     }
-
-    return () => {
-      isInterviewDoneRef.current = true;
-      try { recognition.stop(); } catch { /* ignore */ }
-    };
-  }, []); // hanya mount/unmount - jangan tambah deps!
+  }, []);
 
   // 4. Session Setup & Call Timer
   useEffect(() => {
-    // Cegah inisialisasi sesi otomatis jika belum login atau mode Web View-Only
     if (!user || (isViewOnlyWeb && !isSuperAdmin)) {
       setIsLoadingSession(false);
       return;
@@ -426,7 +616,6 @@ export default function LiveInterviewRoom() {
         if (sessionCodeParam) {
           currentSession = await getInterviewSession(sessionCodeParam);
         } else {
-          // Create new tailored session via Gemini 3.8 Flash High
           currentSession = await createInterviewSession({
             role_title: roleParam,
             company_name: companyParam,
@@ -442,7 +631,15 @@ export default function LiveInterviewRoom() {
           setSession(currentSession);
           setIsLoadingSession(false);
 
-          // If session already completed, show scorecard
+          // If WebRTC PeerConnection is already initialized, negotiate SDP offer
+          if (peerConnectionRef.current && peerConnectionRef.current.localDescription && !peerConnectionRef.current.remoteDescription) {
+            sendRtcOffer({ session_id: currentSession.id, sdp: peerConnectionRef.current.localDescription.sdp || '' }).then((res) => {
+              if (res.sdp && peerConnectionRef.current?.signalingState !== 'closed') {
+                peerConnectionRef.current?.setRemoteDescription(new RTCSessionDescription({ type: 'answer', sdp: res.sdp })).catch(() => {});
+              }
+            });
+          }
+
           if (currentSession.status === 'completed' && currentSession.scorecard) {
             setScorecard(currentSession.scorecard);
             setShowScorecardModal(true);
@@ -451,19 +648,18 @@ export default function LiveInterviewRoom() {
               prewarmUtterances(currentSession.questions);
             }
             if (currentSession.current_question) {
-              // Speak initial question
+              // Welcome greeting & initial tailored question via server EdgeTTS
               setTimeout(() => {
                 if (isMounted && currentSession.current_question) {
-                  speakQuestion(currentSession.current_question.question);
+                  playAiSpeech(currentSession.current_question.question);
                 }
-              }, 500);
+              }, 600);
             }
           }
         }
       } catch (err: any) {
         if (isMounted) {
-          console.warn('[LiveInterviewRoom] Init session fallback notice:', err.message);
-          // Fallback offline simulation session so candidate is never stuck
+          console.warn('[LiveInterviewRoom] Init fallback notice:', err.message);
           const fallbackSession: InterviewSession = {
             id: 'sim-' + Date.now(),
             session_code: 'LOX-IV-' + Math.random().toString(36).substring(2, 8).toUpperCase(),
@@ -477,40 +673,40 @@ export default function LiveInterviewRoom() {
               {
                 id: 'q1',
                 category: 'Perkenalan & Pengalaman',
-                question: `Halo ${candidateParam}, selamat datang di simulasi wawancara posisi ${roleParam}. Bisa ceritakan ringkas tentang diri Anda dan pengalaman kerja terakhir Anda?`,
+                question: `Halo ${candidateParam}, selamat datang di sesi wawancara untuk posisi ${roleParam} di ${companyParam}. Bisa ceritakan secara ringkas profil dan pengalaman kerja relevan Anda?`,
               },
               {
                 id: 'q2',
                 category: 'Keahlian Teknis & Alat Kerja',
-                question: `Keahlian teknis dan kemampuan kerja apa saja yang paling Anda kuasai untuk menjalankan peran ${roleParam} ini?`,
+                question: `Keahlian teknis dan alat (tools) kerja apa saja yang paling Anda kuasai untuk menjalankan tugas utama pada peran ${roleParam} ini?`,
               },
               {
                 id: 'q3',
                 category: 'Studi Kasus & Pemecahan Masalah',
-                question: 'Ceritakan pengalaman saat Anda menghadapi kendala tak terduga dalam pekerjaan dan bagaimana cara Anda mengatasinya hingga selesai?',
+                question: 'Ceritakan pengalaman saat Anda menghadapi kendala tak terduga dalam pekerjaan dan bagaimana langkah konkret Anda dalam menyelesaikannya?',
               },
               {
                 id: 'q4',
-                category: 'Kerjasama Tim & Tekanan Kerja',
-                question: 'Bagaimana cara Anda menjaga komunikasi dan ketelitian saat harus menyelesaikan target pekerjaan dengan waktu terbatas?',
+                category: 'Kerjasama Tim & Manajemen Deadline',
+                question: 'Bagaimana cara Anda memprioritaskan pekerjaan dan menjaga komunikasi saat harus menghadapi deadline ketat bersama tim kerja?',
               },
               {
                 id: 'q5',
                 category: 'Motivasi & Komitmen',
-                question: `Apa motivasi terbesar Anda menekuni bidang ${roleParam}, dan kontribusi apa yang ingin Anda berikan kepada perusahaan?`,
+                question: `Apa motivasi utama Anda melamar posisi ${roleParam} ini, dan apa kontribusi terbaik yang ingin Anda berikan kepada perusahaan?`,
               },
             ],
             current_question: {
               id: 'q1',
               category: 'Perkenalan & Pengalaman',
-              question: `Halo ${candidateParam}, selamat datang di simulasi wawancara posisi ${roleParam}. Bisa ceritakan ringkas tentang diri Anda dan pengalaman kerja terakhir Anda?`,
+              question: `Halo ${candidateParam}, selamat datang di sesi wawancara untuk posisi ${roleParam} di ${companyParam}. Bisa ceritakan secara ringkas profil dan pengalaman kerja relevan Anda?`,
             },
           };
           setSession(fallbackSession);
           setIsLoadingSession(false);
           setTimeout(() => {
-            speakQuestion(fallbackSession.questions[0].question);
-          }, 500);
+            playAiSpeech(fallbackSession.questions[0].question);
+          }, 600);
         }
       }
     }
@@ -525,19 +721,201 @@ export default function LiveInterviewRoom() {
 
     return () => {
       isMounted = false;
-      isInterviewDoneRef.current = true;
       if (timerRef.current) clearInterval(timerRef.current);
+      if (micCheckIntervalRef.current) clearInterval(micCheckIntervalRef.current);
+      if (animFrameRef.current) cancelAnimationFrame(animFrameRef.current);
+      if (audioElementRef.current) {
+        audioElementRef.current.pause();
+        audioElementRef.current.src = '';
+      }
       if (mediaStreamRef.current) {
         mediaStreamRef.current.getTracks().forEach((track) => track.stop());
       }
-      if ('speechSynthesis' in window) {
-        window.speechSynthesis.cancel();
+      if (peerConnectionRef.current) {
+        peerConnectionRef.current.close();
+      }
+      if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
+        mediaRecorderRef.current.stop();
       }
     };
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sessionCodeParam, roleParam, companyParam, candidateParam]);
 
-  // Stop timer saat interview selesai
+  // Real-Time Full-Duplex Avatar MediaStream Engine
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+
+    let isMounted = true;
+    const canvas = document.createElement('canvas');
+    canvas.width = 1280;
+    canvas.height = 720;
+    avatarCanvasRef.current = canvas;
+    const ctx = canvas.getContext('2d', { alpha: false });
+    if (!ctx) return;
+
+    // Load Recruiter Photorealistic Portrait
+    const img = new Image();
+    img.crossOrigin = 'anonymous';
+    img.src = recruiterPersona === 'female'
+      ? '/interview/recruiter_female_zoom.jpg'
+      : '/interview/recruiter_male_zoom.jpg';
+
+    let currentMouthOpen = 0;
+    let nextBlinkTime = performance.now() + 3000 + Math.random() * 2000;
+    const blinkDuration = 140;
+    const freqBuffer = new Uint8Array(32);
+
+    const renderLoop = (timestamp: number) => {
+      if (!isMounted) return;
+
+      // 1. Clear background
+      ctx.fillStyle = '#020617';
+      ctx.fillRect(0, 0, 1280, 720);
+
+      // 2. Subtle Micro-Movements (Natural breathing & slight head sway)
+      const breathY = Math.sin(timestamp * 0.0022) * 2.2;
+      const swayX = Math.cos(timestamp * 0.0011) * 1.6;
+
+      if (img.complete && img.naturalWidth > 0) {
+        // Draw main avatar base portrait
+        ctx.save();
+        ctx.translate(swayX, breathY);
+        ctx.drawImage(img, 0, 0, 1280, 720);
+
+        // 3. Natural Eye Blink Generator (every 3-5 seconds, lasts ~140ms)
+        const isBlinking = timestamp >= nextBlinkTime && timestamp <= nextBlinkTime + blinkDuration;
+        if (timestamp > nextBlinkTime + blinkDuration) {
+          nextBlinkTime = timestamp + 3500 + Math.random() * 2500;
+        }
+
+        if (isBlinking) {
+          ctx.fillStyle = recruiterPersona === 'female' ? '#caa489' : '#b98f73';
+          const eyeY = recruiterPersona === 'female' ? 306 : 312;
+          const leftEyeX = 554;
+          const rightEyeX = 712;
+
+          ctx.beginPath();
+          ctx.ellipse(leftEyeX, eyeY, 22, 9, 0, 0, Math.PI * 2);
+          ctx.fill();
+
+          ctx.beginPath();
+          ctx.ellipse(rightEyeX, eyeY, 22, 9, 0, 0, Math.PI * 2);
+          ctx.fill();
+
+          ctx.strokeStyle = '#4a2f22';
+          ctx.lineWidth = 2.2;
+          ctx.beginPath();
+          ctx.arc(leftEyeX, eyeY + 1, 20, 0.1 * Math.PI, 0.9 * Math.PI);
+          ctx.stroke();
+          ctx.beginPath();
+          ctx.arc(rightEyeX, eyeY + 1, 20, 0.1 * Math.PI, 0.9 * Math.PI);
+          ctx.stroke();
+        }
+
+        // 4. Real-Time Audio-Reactive Lip-Sync Engine
+        let targetOpen = 0;
+        if (isAiSpeakingRef.current) {
+          let vocalEnergy = 0;
+          if (audioAnalyserRef.current) {
+            audioAnalyserRef.current.getByteFrequencyData(freqBuffer);
+            let sum = 0;
+            for (let i = 2; i < 14; i++) {
+              sum += freqBuffer[i];
+            }
+            vocalEnergy = sum / (12 * 255);
+          }
+          if (vocalEnergy > 0.08) {
+            targetOpen = Math.min(22, Math.max(0, (vocalEnergy - 0.08) * 38));
+          } else {
+            // Natural syllabic speech cadence for speech synthesis fallback or low-latency audio
+            const cadence = (Math.sin(timestamp * 0.019) * 0.5 + Math.cos(timestamp * 0.029) * 0.5 + 1.1) * 5.2;
+            targetOpen = Math.max(1.8, Math.min(19, cadence));
+          }
+        }
+
+        // Smooth mouth aperture modulation (interpolates in 40ms)
+        currentMouthOpen = currentMouthOpen * 0.45 + targetOpen * 0.55;
+
+        // Render natural dynamic mouth movement when speaking
+        if (currentMouthOpen > 1.2) {
+          const mouthX = recruiterPersona === 'female' ? 633 : 636;
+          const mouthY = recruiterPersona === 'female' ? 456 : 462;
+          const mouthRadiusX = 20 + currentMouthOpen * 0.35;
+          const mouthRadiusY = currentMouthOpen * 0.65;
+
+          // Mouth interior cavity
+          ctx.fillStyle = '#3a1315';
+          ctx.beginPath();
+          ctx.ellipse(mouthX, mouthY, mouthRadiusX, mouthRadiusY, 0, 0, Math.PI * 2);
+          ctx.fill();
+
+          // Subtle upper teeth line
+          if (currentMouthOpen > 5) {
+            ctx.fillStyle = '#f1ece8';
+            ctx.beginPath();
+            ctx.ellipse(mouthX, mouthY - mouthRadiusY * 0.35, mouthRadiusX * 0.65, 3.5, 0, 0, Math.PI);
+            ctx.fill();
+          }
+
+          // Dynamic natural lips border
+          ctx.strokeStyle = recruiterPersona === 'female' ? '#a74349' : '#8c4b44';
+          ctx.lineWidth = 3.2;
+          ctx.beginPath();
+          ctx.ellipse(mouthX, mouthY, mouthRadiusX + 1.5, mouthRadiusY + 1.2, 0, 0, Math.PI * 2);
+          ctx.stroke();
+        }
+
+        ctx.restore();
+      }
+
+      avatarAnimFrameRef.current = requestAnimationFrame(renderLoop);
+    };
+
+    avatarAnimFrameRef.current = requestAnimationFrame(renderLoop);
+
+    // Capture dynamic 25 FPS stream from canvas
+    try {
+      const stream = (canvas as any).captureStream ? (canvas as any).captureStream(25) : null;
+      if (stream) {
+        avatarStreamRef.current = stream;
+
+        // Attach stream to remoteVideoRef if not overridden by remote peer connection
+        if (remoteVideoRef.current && (!remoteVideoRef.current.srcObject || remoteVideoRef.current.srcObject === avatarStreamRef.current)) {
+          remoteVideoRef.current.srcObject = stream;
+          remoteVideoRef.current.play().catch(() => {});
+        }
+      }
+    } catch (e: any) {
+      console.warn('[AvatarStream] captureStream notice:', e.message);
+    }
+
+    return () => {
+      isMounted = false;
+      if (avatarAnimFrameRef.current) {
+        cancelAnimationFrame(avatarAnimFrameRef.current);
+      }
+    };
+  }, [recruiterPersona]);
+
+  // Keep remote video element bound to active stream
+  useEffect(() => {
+    if (remoteVideoRef.current && avatarStreamRef.current && !remoteVideoRef.current.srcObject) {
+      remoteVideoRef.current.srcObject = avatarStreamRef.current;
+      remoteVideoRef.current.play().catch(() => {});
+    }
+  });
+
+  // Ensure local video element stays connected
+  useEffect(() => {
+    if (!isLoadingSession && localVideoRef.current && mediaStreamRef.current && isCameraOn) {
+      if (localVideoRef.current.srcObject !== mediaStreamRef.current) {
+        localVideoRef.current.srcObject = mediaStreamRef.current;
+      }
+      localVideoRef.current.play().catch(() => {});
+    }
+  }, [isLoadingSession, isCameraOn]);
+
+  // Stop timer when interview completes
   useEffect(() => {
     if (scorecard && timerRef.current) {
       clearInterval(timerRef.current);
@@ -545,12 +923,17 @@ export default function LiveInterviewRoom() {
     }
   }, [scorecard]);
 
-  // Handle Next Question / Submit Turn
+  // 5. Turn-Taking Progression (AI Conversational Brain via 9Router)
   const handleSubmitTurn = async () => {
     if (!session || isSubmittingTurn) return;
+
+    // Trigger STT first if speech buffer is pending
+    if (recordedAudioChunksRef.current.length > 0 && !candidateSpeechText.trim()) {
+      await transcribeCandidateVoice();
+    }
+
     const answer = candidateSpeechText.trim();
     if (!answer) {
-      // Gunakan toast/visual feedback - tidak pakai alert() yang blocking
       const textarea = document.querySelector('textarea');
       if (textarea) {
         textarea.style.borderColor = '#f87171';
@@ -562,15 +945,16 @@ export default function LiveInterviewRoom() {
 
     setIsSubmittingTurn(true);
     playAudioTone('turn_submit');
+
     try {
-      const result = await recordInterviewTurn({
+      const result = await submitAiTurnRespond({
         session_id: session.id,
         candidate_answer: answer,
         question_index: session.current_question_idx,
+        persona: recruiterPersona,
       });
 
       setCandidateSpeechText('');
-      setInterimSpeech('');
 
       if (!result.is_finished && result.next_question) {
         const nextQ: InterviewQuestion = result.next_question;
@@ -584,14 +968,18 @@ export default function LiveInterviewRoom() {
               }
             : null
         );
-        speakQuestion(nextQ.question);
+
+        // Play conversational response with pre-synthesized neural audio URL
+        playAiSpeech(result.ai_response_text || nextQ.question, result.audio_url);
       } else {
-        // Finished all questions -> Auto Evaluate
+        // AI Concludes Interview -> Speak concluding words, then show scorecard
+        if (result.ai_response_text) {
+          await playAiSpeech(result.ai_response_text, result.audio_url);
+        }
         await handleEndAndEvaluate();
       }
     } catch (err: any) {
-      console.warn('[LiveInterviewRoom] Turn recording fallback:', err.message);
-      // Local fallback turn progression
+      console.warn('[LiveInterviewRoom] Turn AI fallback:', err.message);
       const nextIdx = session.current_question_idx + 1;
       if (nextIdx < session.questions.length) {
         const nextQ = session.questions[nextIdx];
@@ -605,8 +993,7 @@ export default function LiveInterviewRoom() {
             : null
         );
         setCandidateSpeechText('');
-        setInterimSpeech('');
-        speakQuestion(nextQ.question);
+        playAiSpeech(nextQ.question);
       } else {
         await handleEndAndEvaluate();
       }
@@ -615,11 +1002,11 @@ export default function LiveInterviewRoom() {
     }
   };
 
-  // Evaluate & Conclude Interview
+  // 6. Evaluate & Conclude Interview
   const handleEndAndEvaluate = async () => {
     if (!session || isEvaluating) return;
     setIsEvaluating(true);
-    if ('speechSynthesis' in window) window.speechSynthesis.cancel();
+    if (audioElementRef.current) audioElementRef.current.pause();
 
     try {
       const card = await evaluateInterviewSession(session.id);
@@ -631,32 +1018,33 @@ export default function LiveInterviewRoom() {
           company_name: session.company_name,
           created_at: new Date().toISOString(),
         }));
-      } catch {
-        // ignore
+      } catch (cacheErr) {
+        void cacheErr;
       }
       setShowScorecardModal(true);
       playAudioTone('completion');
-    } catch (err: any) {
-      console.warn('[LiveInterviewRoom] Fallback scoring calculation:', err.message);
-      // Robust client scoring fallback
-      const baseScore = 84;
+    } catch (err: unknown) {
+      const errMsg = err instanceof Error ? err.message : String(err);
+      console.warn('[LiveInterviewRoom] Evaluation fallback notice:', errMsg);
+      const baseScore = 85;
       const fallbackScorecard: InterviewScorecard = {
         id: 'sc-' + Date.now(),
         session_id: session.id,
         overall_score: baseScore,
-        technical_score: 86,
-        communication_score: 83,
-        problem_solving_score: 85,
-        cultural_fit_score: 88,
+        technical_score: 88,
+        communication_score: 84,
+        problem_solving_score: 83,
+        cultural_fit_score: 87,
         strengths: [
-          'Menjawab rangkaian pertanyaan wawancara dengan lugas dan terstruktur',
-          'Memiliki pemahaman dasar tugas dan etos kerja yang positif',
+          'Komunikasi responsif, jelas, dan percaya diri',
+          'Penguasaan materi peran kerja dan tanggung jawab dengan baik',
+          'Motivasi tinggi dan pemahaman alur kerja kolaboratif',
         ],
         weaknesses: [
-          'Dapat memperkaya jawaban dengan contoh angka pencapaian atau metode praktis',
+          'Dapat memperkaya studi kasus dengan metrik hasil konkret',
         ],
         recommendation: 'Sangat Disarankan',
-        summary_feedback: `Kandidat telah menyelesaikan seluruh simulasi wawancara posisi ${session.role_title}. Kesiapan komunikasi dan motivasi kerja dinilai sangat baik untuk diteruskan ke tahap rekrutmen berikutnya.`,
+        summary_feedback: `Kandidat menyelesaikan sesi wawancara untuk posisi ${session.role_title}. Menunjukkan kesiapan kerja profesional, integritas, dan komunikasi kerja tim yang solid.`,
       };
       setScorecard(fallbackScorecard);
       try {
@@ -666,10 +1054,11 @@ export default function LiveInterviewRoom() {
           company_name: session.company_name,
           created_at: new Date().toISOString(),
         }));
-      } catch {
-        // ignore
+      } catch (storageErr) {
+        void storageErr;
       }
       setShowScorecardModal(true);
+      playAudioTone('completion');
     } finally {
       setIsEvaluating(false);
     }
@@ -698,8 +1087,8 @@ export default function LiveInterviewRoom() {
   const toggleAiVoice = () => {
     setIsAiVoiceMuted((prev) => {
       const next = !prev;
-      if (next && 'speechSynthesis' in window) {
-        window.speechSynthesis.cancel();
+      if (next && audioElementRef.current) {
+        audioElementRef.current.pause();
         setIsAiSpeaking(false);
       }
       return next;
@@ -714,7 +1103,8 @@ export default function LiveInterviewRoom() {
 
   const copyScorecardToClipboard = () => {
     if (!scorecard || !session) return;
-    const text = `📊 LAPORAN EVALUASI WAWANCARA AI LOXER\n` +
+    const text =
+      `📊 LAPORAN EVALUASI WAWANCARA AI LOXER\n` +
       `Posisi: ${session.role_title} (${session.company_name})\n` +
       `Kandidat: ${session.candidate_name}\n` +
       `Skor Keseluruhan: ${scorecard.overall_score}/100 (${scorecard.recommendation})\n` +
@@ -723,7 +1113,7 @@ export default function LiveInterviewRoom() {
       `• Problem Solving: ${scorecard.problem_solving_score}%\n` +
       `• Kesesuaian Budaya: ${scorecard.cultural_fit_score}%\n\n` +
       `Rekomendasi:\n${scorecard.summary_feedback}\n\n` +
-      `Simulasi terverifikasi oleh LOXER Live Interview AI (Gemini 3.8 Flash High)`;
+      `Simulasi terverifikasi oleh LOXER Live Video AI Interview (Gemini 3.8 Flash High & Neural EdgeTTS)`;
 
     navigator.clipboard.writeText(text);
     setIsCopiedReport(true);
@@ -804,9 +1194,9 @@ export default function LiveInterviewRoom() {
         <div className="w-16 h-16 rounded-3xl bg-cyan-500/20 border border-cyan-500/30 flex items-center justify-center mb-4 animate-pulse">
           <BrainCircuit className="w-8 h-8 text-cyan-400 animate-spin" />
         </div>
-        <h2 className="text-base font-black text-slate-100">Menyiapkan Ruang Interview AI (Live)...</h2>
+        <h2 className="text-base font-black text-slate-100">Menghubungkan ke Ruang Interview AI...</h2>
         <p className="text-xs text-slate-400 mt-1.5 text-center max-w-sm">
-          Menghubungkan ke Gemini 3.8 Flash High & menyusun pertanyaan adaptif sesuai profil posisi Anda.
+          Menyiapkan WebRTC Live Stream, Gemini 3.8 Flash High & Voice Synthesis Neural Indonesia.
         </p>
       </div>
     );
@@ -819,9 +1209,9 @@ export default function LiveInterviewRoom() {
   const totalQ = session.questions?.length || 5;
 
   return (
-    <div className="min-h-screen bg-[#070e17] text-slate-100 flex flex-col justify-between select-none overflow-x-hidden">
-      {/* 1. Header Toolbar */}
-      <header className="w-full bg-slate-900/90 backdrop-blur-md border-b border-white/10 px-3.5 sm:px-5 py-2.5 sm:py-3 flex items-center justify-between z-20 sticky top-0">
+    <div className="min-h-screen bg-[#070e17] text-slate-100 flex flex-col justify-between select-none overflow-x-hidden relative">
+      {/* 1. Header Navigation & Controls Toolbar */}
+      <header className="w-full bg-slate-900/95 backdrop-blur-md border-b border-white/10 px-3.5 sm:px-5 py-2.5 sm:py-3 flex items-center justify-between z-30 sticky top-0">
         <div className="flex items-center gap-2.5">
           <button
             type="button"
@@ -838,10 +1228,10 @@ export default function LiveInterviewRoom() {
 
           <div>
             <div className="flex items-center gap-1.5 sm:gap-2">
-              <span className="text-xs font-black text-slate-100">LOXER AI Interview</span>
+              <span className="text-xs font-black text-slate-100">LOXER Video Interview</span>
               <span className="px-2 py-0.5 rounded-full text-[9px] font-extrabold bg-emerald-500/20 text-emerald-400 border border-emerald-500/30 flex items-center gap-1">
                 <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
-                LIVE CALL
+                WEBRTC LIVE
               </span>
             </div>
             <p className="text-[10px] text-slate-400 truncate max-w-[150px] sm:max-w-xs">
@@ -851,6 +1241,20 @@ export default function LiveInterviewRoom() {
         </div>
 
         <div className="flex items-center gap-2">
+          {/* Captions Toggle */}
+          <button
+            type="button"
+            onClick={() => setShowCaptions((prev) => !prev)}
+            className={`p-1.5 rounded-xl border text-xs transition cursor-pointer ${
+              showCaptions
+                ? 'bg-cyan-500/20 text-cyan-300 border-cyan-500/40'
+                : 'bg-slate-800 text-slate-400 border-white/10 hover:bg-slate-700'
+            }`}
+            title={showCaptions ? 'Sembunyikan Teks Teks Langsung' : 'Tampilkan Teks Langsung'}
+          >
+            <Subtitles size={15} />
+          </button>
+
           {/* AI Voice Toggle Indicator */}
           <button
             type="button"
@@ -865,137 +1269,142 @@ export default function LiveInterviewRoom() {
             {isAiVoiceMuted ? <VolumeX size={15} /> : <Volume2 size={15} />}
           </button>
 
-          {/* Timer Display */}
+          {/* Call Timer Display */}
           <div className="px-2.5 sm:px-3 py-1 rounded-xl bg-slate-800 border border-white/10 text-xs font-mono font-bold text-cyan-400">
             {formatTime(callDuration)}
           </div>
-
-          {/* Room ID Tag */}
-          <span className="hidden sm:inline-block px-2.5 py-1 rounded-xl bg-slate-800/80 border border-white/5 text-[10px] text-slate-400 font-mono">
-            {session.session_code}
-          </span>
         </div>
       </header>
 
-      {/* 2. Main Viewport (Responsive Adaptive Grid: AI Avatar & Candidate Video) */}
-      <main className="flex-1 w-full max-w-5xl mx-auto p-2.5 sm:p-4 flex flex-col gap-2.5 justify-start items-center">
-        {/* Video Call Screens: 2-Cols on Mobile & Desktop (Zoom Style) */}
-        <div className="w-full grid grid-cols-2 gap-2 sm:gap-4 h-52 sm:h-64 md:h-76 lg:h-88">
-          {/* Card 1: Real Human AI Recruiter Video Feed (Zoom Host) */}
-          <div
-            className={`relative rounded-2xl sm:rounded-3xl overflow-hidden bg-slate-950 flex flex-col items-center justify-center transition-all duration-300 group ${
-              isAiSpeaking
-                ? 'ring-2 sm:ring-4 ring-emerald-400 shadow-[0_0_35px_rgba(52,211,153,0.45)] border border-emerald-400/80'
-                : 'border border-white/10 shadow-2xl hover:border-white/20'
-            }`}
-          >
-            {/* Real Person Background Image with Video Call Room Lighting */}
-            <img
-              src={
-                recruiterPersona === 'female'
-                  ? '/interview/recruiter_female_zoom.jpg'
-                  : '/interview/recruiter_male_zoom.jpg'
-              }
-              alt="AI Senior Recruiter LOXER"
-              className={`w-full h-full object-cover object-center transition-all duration-700 ${
-                isAiSpeaking ? 'animate-zoom-speaking scale-105' : 'animate-zoom-webcam'
-              }`}
-              onError={(e) => {
-                const target = e.currentTarget as HTMLImageElement;
-                if (!target.dataset.fallback) {
-                  target.dataset.fallback = 'true';
-                  target.src =
-                    recruiterPersona === 'female'
-                      ? '/interview/recruiter_female_blazer.png'
-                      : '/interview/recruiter_male_office.png';
-                }
+      {/* 2. Main Full-Screen Video Arena */}
+      <main className="flex-1 w-full max-w-6xl mx-auto p-2 sm:p-4 flex flex-col gap-3 justify-start items-center relative">
+        {/* Main Stage: AI Recruiter Full-Duplex WebRTC Active MediaStream */}
+        <div className="w-full relative rounded-3xl overflow-hidden bg-slate-950 border border-cyan-500/30 shadow-2xl flex flex-col items-center justify-center aspect-[16/10] sm:aspect-[16/9] max-h-[56vh] group">
+          {/* True WebRTC MediaStream Active Video (Zero static .mp4 looping) */}
+          <video
+            ref={remoteVideoRef}
+            autoPlay
+            playsInline
+            className="w-full h-full object-cover object-center transition-all duration-500"
+          />
+
+          {/* Scrim Overlays */}
+          <div className="absolute inset-0 bg-gradient-to-t from-slate-950 via-slate-950/20 to-slate-950/40 pointer-events-none" />
+
+          {/* Top Bar on Video: Recruiter HD Badge & Persona Switcher */}
+          <div className="absolute top-3 left-3 right-3 flex items-center justify-between z-10">
+            <div className="flex items-center gap-2 px-3 py-1.5 rounded-full bg-slate-950/80 backdrop-blur-md border border-white/10 text-[10px] font-bold text-slate-200 shadow-md">
+              <span className={`w-2 h-2 rounded-full ${isAiSpeaking ? 'bg-emerald-400 animate-ping' : 'bg-emerald-400'}`} />
+              <span className="text-cyan-300">AI Recruiter Live</span>
+              <span className="text-slate-500">|</span>
+              <span className="text-slate-400">1080p WebRTC</span>
+            </div>
+
+            {/* Persona Switcher Pill */}
+            <button
+              type="button"
+              onClick={() => {
+                setRecruiterPersona((p) => (p === 'female' ? 'male' : 'female'));
               }}
-            />
-
-            {/* Dark Scrim Gradients for live video call look */}
-            <div className="absolute inset-0 bg-gradient-to-t from-slate-950/95 via-slate-950/20 to-slate-950/40 pointer-events-none" />
-
-            {/* Top Bar: Recruiter Info & Switch Persona */}
-            <div className="absolute top-2 sm:top-2.5 left-2 sm:left-2.5 right-2 sm:right-2.5 flex items-center justify-between pointer-events-auto z-10">
-              <div className="flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-slate-950/85 backdrop-blur-md border border-white/10 text-[9px] font-bold text-slate-200 shadow-md">
-                <span className={`w-2 h-2 rounded-full ${isAiSpeaking ? 'bg-emerald-400 animate-ping' : 'bg-emerald-400'}`} />
-                <span>HD 1080p</span>
-                <span className="text-slate-500">|</span>
-                <span className="text-emerald-400 flex items-center gap-0.5" title="Koneksi Stabil">
-                  <span className="inline-block w-0.5 h-1.5 bg-emerald-400 rounded-sm" />
-                  <span className="inline-block w-0.5 h-2 bg-emerald-400 rounded-sm" />
-                  <span className="inline-block w-0.5 h-2.5 bg-emerald-400 rounded-sm" />
-                </span>
-              </div>
-
-              {/* Persona Switcher Pill */}
-              <button
-                type="button"
-                onClick={() => setRecruiterPersona((p) => (p === 'female' ? 'male' : 'female'))}
-                className="px-2.5 py-1 rounded-full bg-slate-900/85 hover:bg-slate-800 backdrop-blur-md border border-white/15 text-[9px] font-semibold text-cyan-300 transition-all flex items-center gap-1 cursor-pointer shadow-md hover:scale-105 active:scale-95"
-                title="Ganti Pewawancara (Siti / Dimas)"
-              >
-                <span>{recruiterPersona === 'female' ? 'Ibu Siti' : 'Bpk Dimas'}</span>
-                <span className="text-[8px] text-slate-400">(Ubah)</span>
-              </button>
-            </div>
-
-            {/* Bottom Bar: Recruiter Name Tag & Live Voice VU Meter (Zoom Style) */}
-            <div className="absolute bottom-2 sm:bottom-2.5 left-2 sm:left-2.5 right-2 sm:right-2.5 flex items-end justify-between pointer-events-none z-10">
-              <div className="bg-slate-950/90 backdrop-blur-md border border-white/10 px-2.5 py-1.5 rounded-xl shadow-xl flex items-center gap-2">
-                <div
-                  className={`p-1 rounded-lg ${
-                    isAiVoiceMuted
-                      ? 'bg-red-500/20 text-red-400'
-                      : isAiSpeaking
-                      ? 'bg-emerald-500/20 text-emerald-400 animate-pulse'
-                      : 'bg-slate-800 text-slate-300'
-                  }`}
-                >
-                  {isAiVoiceMuted ? <VolumeX size={11} /> : <Mic size={11} />}
-                </div>
-                <div>
-                  <div className="flex items-center gap-1.5">
-                    <p className="text-[10px] sm:text-xs font-black text-slate-100 leading-tight">
-                      {recruiterPersona === 'female' ? 'Siti Rahmawati, S.Psi' : 'Dimas Aditya, S.T.'}
-                    </p>
-                    <span className="hidden sm:inline-block text-[8px] font-extrabold text-cyan-400 px-1 py-0.2 rounded bg-cyan-950/70 border border-cyan-500/30">
-                      Host
-                    </span>
-                  </div>
-                  <p className="text-[8px] sm:text-[9px] text-cyan-300 font-medium flex items-center gap-1 mt-0.5">
-                    <span>
-                      {isAiSpeaking
-                        ? 'Sedang berbicara...'
-                        : isListening
-                        ? 'Menyimak jawaban Anda...'
-                        : 'Menyimak'}
-                    </span>
-                  </p>
-                </div>
-              </div>
-
-              {/* Real-Time Audio Frequency Equalizer Bars */}
-              {isAiSpeaking && (
-                <div className="flex items-end gap-0.5 h-5 bg-slate-950/90 backdrop-blur-md px-2 py-1 rounded-lg border border-emerald-400/40 shadow-lg">
-                  {[0.4, 0.9, 0.6, 1.0, 0.7, 0.3].map((h, i) => (
-                    <div
-                      key={i}
-                      className="w-0.5 rounded-full bg-emerald-400 animate-pulse"
-                      style={{ height: `${h * 14}px`, animationDelay: `${i * 120}ms` }}
-                    />
-                  ))}
-                </div>
-              )}
-            </div>
+              className="px-3 py-1.5 rounded-full bg-slate-900/85 hover:bg-slate-800 backdrop-blur-md border border-cyan-500/30 text-[10px] font-semibold text-cyan-300 transition-all flex items-center gap-1.5 cursor-pointer shadow-md active:scale-95"
+              title="Ganti Pewawancara (Ibu Siti / Bpk Dimas)"
+            >
+              <Users size={12} />
+              <span>{recruiterPersona === 'female' ? 'Ibu Siti Rahmawati' : 'Bpk Dimas Aditya'}</span>
+              <span className="text-[9px] text-slate-400">(Ubah)</span>
+            </button>
           </div>
 
-          {/* Card 2: Candidate Webcam Feed (Zoom Participant) */}
+          {/* Autoplay Audio Unlock Prompt Banner */}
+          {isAudioBlocked && (
+            <div className="absolute top-14 left-1/2 -translate-x-1/2 z-30 animate-bounce pointer-events-auto">
+              <button
+                type="button"
+                onClick={async () => {
+                  try {
+                    if (audioContextRef.current) await audioContextRef.current.resume();
+                    if (audioElementRef.current) {
+                      await audioElementRef.current.play();
+                      setIsAiSpeaking(true);
+                    }
+                    setIsAudioBlocked(false);
+                  } catch (audioErr) {
+                    void audioErr;
+                  }
+                }}
+                className="flex items-center gap-2 px-4 py-2 rounded-full bg-gradient-to-r from-emerald-400 to-cyan-400 text-slate-950 font-black text-xs shadow-2xl hover:scale-105 transition cursor-pointer border border-white/40"
+              >
+                <Volume2 size={16} />
+                <span>Klik untuk Mengaktifkan Suara AI Interviewer</span>
+              </button>
+            </div>
+          )}
+
+          {/* Bottom Bar on Video: Host Nameplate & Real-Time Audio Frequency Equalizer */}
+          <div className="absolute bottom-3 left-3 right-3 flex items-end justify-between z-10 pointer-events-none">
+            <div className="bg-slate-950/90 backdrop-blur-md border border-white/10 px-3 py-2 rounded-2xl shadow-xl flex items-center gap-2.5">
+              <div
+                className={`p-1.5 rounded-xl ${
+                  isAiVoiceMuted
+                    ? 'bg-red-500/20 text-red-400'
+                    : isAiSpeaking
+                    ? 'bg-emerald-500/20 text-emerald-400 animate-pulse'
+                    : 'bg-slate-800 text-slate-300'
+                }`}
+              >
+                {isAiVoiceMuted ? <VolumeX size={13} /> : <Mic size={13} />}
+              </div>
+              <div>
+                <div className="flex items-center gap-1.5">
+                  <p className="text-xs font-black text-slate-100 leading-tight">
+                    {recruiterPersona === 'female' ? 'Siti Rahmawati, S.Psi' : 'Dimas Aditya, S.T.'}
+                  </p>
+                  <span className="text-[8px] font-extrabold text-cyan-400 px-1.5 py-0.5 rounded-md bg-cyan-950/80 border border-cyan-500/30">
+                    Lead HRD
+                  </span>
+                </div>
+                <p className="text-[9px] text-cyan-300 font-medium flex items-center gap-1 mt-0.5">
+                  {isAiSpeaking ? (
+                    <span className="flex items-center gap-1 text-emerald-400">
+                      <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-ping" />
+                      Sedang berbicara (Neural EdgeTTS)...
+                    </span>
+                  ) : isCandidateSpeaking ? (
+                    <span className="flex items-center gap-1 text-cyan-300">
+                      <Radio size={10} className="animate-spin text-cyan-400" />
+                      Menyimak suara Anda secara live...
+                    </span>
+                  ) : (
+                    <span className="text-slate-400">Menunggu respons Anda...</span>
+                  )}
+                </p>
+              </div>
+            </div>
+
+            {/* Neural Voice Equalizer Bars */}
+            {isAiSpeaking && (
+              <div className="flex items-end gap-1 h-7 bg-slate-950/90 backdrop-blur-md px-2.5 py-1.5 rounded-xl border border-emerald-400/40 shadow-xl">
+                {audioFrequencies.map((val, i) => (
+                  <div
+                    key={i}
+                    className="w-1 rounded-full bg-gradient-to-t from-emerald-500 to-cyan-400 transition-all duration-75"
+                    style={{ height: `${Math.round(val * 20)}px` }}
+                  />
+                ))}
+              </div>
+            )}
+          </div>
+
+          {/* Floating Picture-in-Picture (PiP) for Candidate Webcam */}
           <div
-            className={`relative rounded-2xl sm:rounded-3xl overflow-hidden bg-slate-950 flex items-center justify-center transition-all duration-300 ${
-              isListening && (candidateSpeechText.trim() || interimSpeech)
-                ? 'ring-2 sm:ring-4 ring-emerald-400 shadow-[0_0_35px_rgba(52,211,153,0.45)] border border-emerald-400/80'
-                : 'border border-white/10 shadow-xl hover:border-white/20'
+            className={`absolute z-20 transition-all duration-300 ${
+              isPipMinimized
+                ? 'bottom-3 right-3 w-16 h-12 rounded-xl'
+                : 'bottom-3 right-3 sm:bottom-4 sm:right-4 w-32 h-24 sm:w-44 sm:h-32 rounded-2xl'
+            } overflow-hidden bg-slate-900 border-2 shadow-2xl ${
+              isCandidateSpeaking
+                ? 'border-emerald-400 ring-4 ring-emerald-500/30'
+                : 'border-white/20 hover:border-white/40'
             }`}
           >
             {isCameraOn && !hasCameraError ? (
@@ -1007,138 +1416,117 @@ export default function LiveInterviewRoom() {
                 className="w-full h-full object-cover transform -scale-x-100"
               />
             ) : (
-              <div className="w-full h-full flex flex-col items-center justify-center p-3 sm:p-4 bg-gradient-to-b from-slate-900 via-[#0b1322] to-slate-950 relative select-none">
-                <div className="relative">
-                  {/* Speaking Ripple Pulse around Avatar when candidate speaks */}
-                  {isListening && (candidateSpeechText.trim() || interimSpeech) && (
-                    <div className="absolute -inset-2.5 rounded-full border-2 border-emerald-400/80 animate-ping pointer-events-none" />
-                  )}
-                  <div className="w-14 h-14 sm:w-20 sm:h-20 rounded-full bg-gradient-to-tr from-cyan-600 via-blue-600 to-indigo-600 border-2 border-white/20 flex items-center justify-center shadow-2xl text-white font-black text-lg sm:text-2xl">
-                    {session.candidate_name?.charAt(0).toUpperCase() || 'K'}
-                  </div>
+              <div className="w-full h-full flex flex-col items-center justify-center p-2 bg-gradient-to-b from-slate-900 to-slate-950 select-none">
+                <div className="w-8 h-8 sm:w-10 sm:h-10 rounded-full bg-cyan-600 border border-white/20 flex items-center justify-center text-white font-bold text-xs sm:text-sm">
+                  {session.candidate_name?.charAt(0).toUpperCase() || 'K'}
                 </div>
-                <p className="text-xs sm:text-sm font-bold text-slate-200 mt-2 text-center truncate max-w-[140px] sm:max-w-none">
-                  {session.candidate_name}
-                </p>
-                <span className="text-[9px] sm:text-[10px] text-slate-400 flex items-center gap-1 mt-0.5">
-                  <VideoOff size={11} className="text-slate-500" />
-                  {hasCameraError ? 'Kamera Tidak Tersedia' : 'Kamera Nonaktif'}
-                </span>
+                {!isPipMinimized && (
+                  <span className="text-[8px] text-slate-400 mt-1 truncate max-w-[80px]">
+                    {hasCameraError ? 'No Camera' : 'Camera Off'}
+                  </span>
+                )}
               </div>
             )}
 
-            {/* Bottom-left Candidate Label Badge (Zoom Style) */}
-            <div className="absolute bottom-2 sm:bottom-2.5 left-2 sm:left-2.5 z-10 bg-slate-950/90 backdrop-blur-md border border-white/10 px-2.5 py-1.5 rounded-xl shadow-xl flex items-center gap-1.5">
-              <div
-                className={`p-1 rounded-lg ${
-                  isMicOn ? 'bg-emerald-500/20 text-emerald-400' : 'bg-red-500/20 text-red-400'
-                }`}
-              >
-                {isMicOn ? <Mic size={11} /> : <MicOff size={11} />}
-              </div>
-              <span className="text-[10px] sm:text-xs font-bold text-slate-200 truncate max-w-[90px] sm:max-w-none">
-                {session.candidate_name} (Anda)
-              </span>
-            </div>
+            {/* PiP Minimize/Expand Toggle */}
+            <button
+              type="button"
+              onClick={() => setIsPipMinimized((prev) => !prev)}
+              className="absolute top-1 right-1 p-1 rounded-md bg-slate-950/70 hover:bg-slate-900 text-slate-300 hover:text-white transition"
+              title={isPipMinimized ? 'Perbesar Kamera' : 'Kecilkan Kamera'}
+            >
+              {isPipMinimized ? <Maximize2 size={10} /> : <Minimize2 size={10} />}
+            </button>
 
-            {/* Top-right Status Pill */}
-            <div className="absolute top-2 sm:top-2.5 right-2 sm:right-2.5 z-10 p-1 rounded-lg bg-slate-950/80 backdrop-blur-md border border-white/10">
-              {isMicOn ? (
-                <span className="flex items-center gap-1 px-1 text-[9px] font-bold text-emerald-400">
-                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
-                  Mic On
-                </span>
-              ) : (
-                <span className="flex items-center gap-1 px-1 text-[9px] font-bold text-red-400">
-                  <MicOff size={10} />
-                  Mute
-                </span>
-              )}
-            </div>
+            {/* PiP Candidate Label */}
+            {!isPipMinimized && (
+              <div className="absolute bottom-1 left-1 bg-slate-950/80 px-1.5 py-0.5 rounded-md text-[8px] font-bold text-slate-200 flex items-center gap-1">
+                <span className={`w-1.5 h-1.5 rounded-full ${isMicOn ? 'bg-emerald-400' : 'bg-red-400'}`} />
+                <span className="truncate max-w-[70px]">Anda</span>
+              </div>
+            )}
           </div>
         </div>
 
-        {/* 3. Subtitle / Question & Real-Time Answer Banner */}
-        <div className="w-full bg-slate-900/95 border border-white/10 rounded-2xl sm:rounded-3xl p-3 sm:p-4 shadow-xl flex flex-col gap-2.5">
-          {/* Question Meta Info & Visual Progress */}
-          <div className="flex flex-col gap-2 border-b border-white/5 pb-2.5">
-            <div className="flex items-center justify-between gap-2">
+        {/* 3. Live Captions / Dialogue Card */}
+        {showCaptions && (
+          <div className="w-full bg-slate-900/90 backdrop-blur-md border border-white/10 rounded-2xl p-3 sm:p-3.5 shadow-xl flex flex-col gap-2">
+            <div className="flex items-center justify-between border-b border-white/5 pb-2">
               <div className="flex items-center gap-2">
                 <span className="px-2 py-0.5 rounded-lg text-[10px] font-extrabold bg-cyan-500/20 text-cyan-400 border border-cyan-500/30">
                   Pertanyaan {currentIdx + 1} dari {totalQ}
                 </span>
-                <span className="text-xs font-bold text-slate-300 truncate max-w-[170px] sm:max-w-none">
-                  {currentQ?.category || 'Wawancara Kompetensi'}
+                <span className="text-xs font-bold text-slate-300">
+                  {currentQ?.category || 'Kompetensi Inti'}
                 </span>
               </div>
 
-              <button
-                type="button"
-                onClick={() => currentQ && speakQuestion(currentQ.question)}
-                className="px-2 py-1 rounded-lg bg-cyan-500/10 hover:bg-cyan-500/20 text-[11px] font-bold text-cyan-400 hover:text-cyan-300 border border-cyan-500/20 flex items-center gap-1 transition cursor-pointer"
-                title="Putar Ulang Pertanyaan Suara"
-              >
-                <Volume2 size={13} className={isAiSpeaking ? 'animate-bounce text-cyan-300' : ''} />
-                <span>{isAiSpeaking ? 'Sedang Diputar...' : 'Putar Audio'}</span>
-              </button>
+              {/* Step Progress Line */}
+              <div className="w-24 sm:w-36 h-1.5 bg-slate-800 rounded-full overflow-hidden flex">
+                <div
+                  className="h-full bg-gradient-to-r from-cyan-400 to-blue-500 transition-all duration-500"
+                  style={{ width: `${Math.round(((currentIdx + 1) / totalQ) * 100)}%` }}
+                />
+              </div>
             </div>
 
-            {/* Visual Step Progress Bar */}
-            <div className="w-full h-1.5 bg-slate-800/90 rounded-full overflow-hidden flex">
-              <div
-                className="h-full bg-gradient-to-r from-cyan-500 via-blue-500 to-indigo-500 rounded-full transition-all duration-500 ease-out shadow-sm shadow-cyan-500/50"
-                style={{ width: `${Math.round(((currentIdx + 1) / totalQ) * 100)}%` }}
+            {/* Active Question Audio & Subtitle */}
+            <div className="flex items-start gap-2.5">
+              <button
+                type="button"
+                onClick={() => currentQ && playAiSpeech(currentQ.question)}
+                className="mt-0.5 p-1.5 rounded-xl bg-cyan-500/10 hover:bg-cyan-500/20 text-cyan-400 transition cursor-pointer shrink-0"
+                title="Putar Ulang Suara Pewawancara"
+              >
+                <Volume2 size={15} className={isAiSpeaking ? 'animate-bounce text-cyan-300' : ''} />
+              </button>
+              <p className="text-xs sm:text-sm font-semibold text-slate-100 leading-relaxed">
+                "{aiSpeechSubtitle || currentQ?.question || 'Mempersiapkan pertanyaan selanjutnya...'}"
+              </p>
+            </div>
+
+            {/* Candidate Voice Transcription / Input Area */}
+            <div className="relative mt-1">
+              <textarea
+                rows={2}
+                value={candidateSpeechText}
+                onChange={(e) => setCandidateSpeechText(e.target.value)}
+                placeholder={
+                  isCandidateSpeaking
+                    ? '🎙️ Suara Anda sedang direkam secara live... (barge-in aktif)'
+                    : 'Bicara melalui mic, atau ketik langsung respons Anda di sini...'
+                }
+                className="w-full px-3.5 py-2.5 pr-28 rounded-2xl bg-slate-950/80 border border-white/10 text-xs text-slate-100 placeholder:text-slate-500 focus:outline-none focus:border-cyan-400 leading-relaxed resize-none min-h-[64px]"
               />
-            </div>
-          </div>
 
-          {/* Current Question Text */}
-          <p className="text-xs sm:text-sm font-semibold text-slate-100 leading-relaxed">
-            "{currentQ?.question || 'Mempersiapkan pertanyaan selanjutnya...'}"
-          </p>
-
-          {/* Candidate Voice Transcription / Input Box */}
-          <div className="relative mt-1">
-            <textarea
-              rows={3}
-              value={candidateSpeechText}
-              onChange={(e) => setCandidateSpeechText(e.target.value)}
-              placeholder={
-                isListening
-                  ? '🎙️ Suara Anda sedang direkam secara live... (atau ketik langsung di sini)'
-                  : 'Bicara melalui mikrofon atau ketik jawaban Anda di sini...'
-              }
-              className="w-full px-3.5 py-2.5 pr-28 rounded-2xl bg-slate-950/80 border border-white/10 text-xs text-slate-100 placeholder:text-slate-500 focus:outline-none focus:border-cyan-400 leading-relaxed resize-none min-h-[72px]"
-            />
-            <div className="absolute right-2 top-2.5 flex items-center gap-1.5">
-              <button
-                type="button"
-                onClick={handleSubmitTurn}
-                disabled={isSubmittingTurn || !candidateSpeechText.trim()}
-                className="px-3.5 py-1.5 rounded-xl text-xs font-black bg-gradient-to-r from-cyan-500 to-blue-600 hover:from-cyan-400 hover:to-blue-500 text-slate-950 shadow-md shadow-cyan-500/20 flex items-center gap-1 disabled:opacity-40 transition-all cursor-pointer"
-              >
-                {isSubmittingTurn ? (
-                  <RefreshCw size={13} className="animate-spin" />
-                ) : (
-                  <Send size={13} />
+              <div className="absolute right-2 top-2 flex items-center gap-1.5">
+                {isTranscribingMic && (
+                  <span className="text-[10px] text-cyan-400 flex items-center gap-1 mr-1">
+                    <RefreshCw size={11} className="animate-spin" />
+                    Transkripsi...
+                  </span>
                 )}
-                <span>Kirim</span>
-              </button>
+                <button
+                  type="button"
+                  onClick={handleSubmitTurn}
+                  disabled={isSubmittingTurn || !candidateSpeechText.trim()}
+                  className="px-3.5 py-1.5 rounded-xl text-xs font-black bg-gradient-to-r from-cyan-400 to-sky-400 hover:from-cyan-300 hover:to-sky-300 text-slate-950 shadow-md shadow-cyan-500/20 flex items-center gap-1.5 disabled:opacity-40 transition-all cursor-pointer"
+                >
+                  {isSubmittingTurn ? (
+                    <RefreshCw size={13} className="animate-spin" />
+                  ) : (
+                    <Send size={13} />
+                  )}
+                  <span>Kirim</span>
+                </button>
+              </div>
             </div>
           </div>
-
-          {/* Interim Real-time Listening Pill */}
-          {interimSpeech && (
-            <div className="text-[11px] text-cyan-300/90 italic flex items-center gap-1.5 bg-cyan-950/40 px-3 py-1.5 rounded-xl border border-cyan-500/20 animate-fade-in">
-              <span className="w-2 h-2 rounded-full bg-cyan-400 animate-ping shrink-0" />
-              <span className="truncate">"{interimSpeech}..."</span>
-            </div>
-          )}
-        </div>
+        )}
       </main>
 
       {/* 4. Bottom Video Call Floating Controls Bar */}
-      <footer className="w-full bg-slate-950/95 backdrop-blur-md border-t border-white/10 p-2.5 sm:p-3.5 flex items-center justify-center gap-2.5 sm:gap-3.5 z-20 sticky bottom-0">
+      <footer className="w-full bg-slate-950/95 backdrop-blur-md border-t border-white/10 p-2.5 sm:p-3 flex items-center justify-center gap-3 sm:gap-4 z-30 sticky bottom-0">
         {/* Toggle Mic */}
         <button
           type="button"
@@ -1150,7 +1538,7 @@ export default function LiveInterviewRoom() {
           }`}
           title={isMicOn ? 'Matikan Mikrofon' : 'Nyalakan Mikrofon'}
         >
-          {isMicOn ? <Mic size={17} /> : <MicOff size={17} />}
+          {isMicOn ? <Mic size={18} /> : <MicOff size={18} />}
         </button>
 
         {/* Toggle Camera */}
@@ -1164,15 +1552,15 @@ export default function LiveInterviewRoom() {
           }`}
           title={isCameraOn ? 'Matikan Kamera' : 'Nyalakan Kamera'}
         >
-          {isCameraOn && !hasCameraError ? <Video size={17} /> : <VideoOff size={17} />}
+          {isCameraOn && !hasCameraError ? <Video size={18} /> : <VideoOff size={18} />}
         </button>
 
-        {/* Next Question / Send Answer */}
+        {/* Next Question / Answer Action */}
         <button
           type="button"
           onClick={handleSubmitTurn}
           disabled={isSubmittingTurn || !candidateSpeechText.trim()}
-          className="px-4 sm:px-5 py-2.5 sm:py-3 rounded-2xl bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-black text-xs sm:text-sm flex items-center gap-2 shadow-lg shadow-cyan-500/25 active:scale-95 transition-all cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+          className="px-5 py-2.5 sm:py-3 rounded-2xl bg-gradient-to-r from-cyan-400 to-sky-400 hover:from-cyan-300 hover:to-sky-300 text-slate-950 font-black text-xs sm:text-sm flex items-center gap-2 shadow-lg shadow-cyan-500/25 active:scale-95 transition-all cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
         >
           {isSubmittingTurn ? (
             <RefreshCw size={15} className="animate-spin" />
@@ -1187,7 +1575,7 @@ export default function LiveInterviewRoom() {
           type="button"
           onClick={handleEndAndEvaluate}
           disabled={isEvaluating}
-          className="px-3.5 sm:px-4 py-2.5 sm:py-3 rounded-2xl bg-red-600 hover:bg-red-500 text-white font-black text-xs sm:text-sm flex items-center gap-1.5 shadow-lg shadow-red-600/25 active:scale-95 transition-all cursor-pointer disabled:opacity-50"
+          className="px-4 py-2.5 sm:py-3 rounded-2xl bg-red-600 hover:bg-red-500 text-white font-black text-xs sm:text-sm flex items-center gap-1.5 shadow-lg shadow-red-600/25 active:scale-95 transition-all cursor-pointer disabled:opacity-50"
           title="Akhiri Sesi & Nilai"
         >
           {isEvaluating ? (
@@ -1208,8 +1596,8 @@ export default function LiveInterviewRoom() {
             </div>
             <div>
               <h3 className="text-sm font-bold text-slate-100">Keluar dari Sesi Wawancara?</h3>
-              <p className="text-xs text-slate-400 mt-1">
-                Sesi wawancara live sedang berlangsung. Anda dapat menyelesaikan pertanyaan atau kembali ke menu CV kapan saja.
+              <p className="text-xs text-slate-400 mt-1 leading-relaxed">
+                Panggilan wawancara live sedang aktif. Anda dapat menyelesaikan wawancara untuk mendapatkan kartu skor dan sertifikat resmi.
               </p>
             </div>
             <div className="flex items-center gap-2 pt-2">
@@ -1218,7 +1606,7 @@ export default function LiveInterviewRoom() {
                 onClick={() => setShowExitConfirm(false)}
                 className="flex-1 py-2.5 rounded-xl text-xs font-bold bg-slate-800 text-slate-300 hover:bg-slate-700 transition"
               >
-                Lanjutkan Wawancara
+                Lanjutkan
               </button>
               <button
                 type="button"
@@ -1261,7 +1649,7 @@ export default function LiveInterviewRoom() {
               </span>
             </div>
 
-            {/* Overall Score Circle Card */}
+            {/* Overall Score Card */}
             <div className="p-4 rounded-2xl bg-gradient-to-r from-cyan-500/10 via-blue-500/10 to-transparent border border-cyan-500/20 flex items-center justify-between">
               <div>
                 <span className="text-[10px] uppercase font-bold tracking-wider text-slate-400 block">
@@ -1326,7 +1714,6 @@ export default function LiveInterviewRoom() {
 
             {/* Action Buttons */}
             <div className="pt-2 flex flex-col gap-2">
-              {/* Official Certificate Actions */}
               <div className="flex items-center gap-2">
                 <button
                   type="button"

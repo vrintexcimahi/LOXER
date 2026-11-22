@@ -22,6 +22,8 @@ export interface SeekerProfile {
   phone: string;
   expected_salary_min: number;
   expected_salary_max: number;
+  is_verified?: boolean;
+  verification_status?: string;
   created_at: string;
   updated_at: string;
 }
@@ -209,6 +211,8 @@ export interface TalentMarketplacePost {
   is_archived?: boolean | number;
   archive_reason?: string;
   archived_at?: string;
+  is_verified?: boolean | number;
+  verification_status?: string;
   created_at: string;
   updated_at: string;
   seeker_profiles?: Partial<SeekerProfile>;

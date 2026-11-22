@@ -325,7 +325,7 @@ export default function JobDetailModal({
             <div className="w-14 h-14 rounded-2xl border border-white/10 bg-slate-800 shadow-md flex items-center justify-center flex-shrink-0 overflow-hidden">
               {(company?.logo_url || initialJob?.company_logo) ? (
                 <img
-                  src={`${(company?.logo_url || initialJob?.company_logo || '').split('?')[0]}?v=clean-v2`}
+                  src={`${(company?.logo_url || initialJob?.company_logo || '').split('?')[0]}?v=real-v3`}
                   alt={companyName}
                   className="w-full h-full object-cover"
                 />

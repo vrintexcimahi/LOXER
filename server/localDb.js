@@ -43,6 +43,7 @@ export function closeLocalDb() {
   clearStatementCache();
   const inst = dbInstance || globalThis.__loxer_db_instance;
   if (inst) {
+    inst.__isClosed = true;
     try {
       inst.exec('PRAGMA wal_checkpoint(TRUNCATE);');
     } catch {
@@ -60,25 +61,40 @@ export function closeLocalDb() {
 }
 
 export function getLocalDb() {
+  if (dbInstance && (dbInstance.__isClosed || globalThis.__loxer_db_instance !== dbInstance)) {
+    clearStatementCache();
+    dbInstance = null;
+  }
+
+  const now = Date.now();
   if (dbInstance) {
-    try {
-      dbInstance.exec('SELECT 1;');
-      return dbInstance;
-    } catch {
-      clearStatementCache();
-      dbInstance = null;
-      globalThis.__loxer_db_instance = null;
+    if (now - lastDbPingTime > 1000) {
+      try {
+        dbInstance.exec('SELECT 1;');
+        lastDbPingTime = now;
+      } catch {
+        clearStatementCache();
+        dbInstance = null;
+        globalThis.__loxer_db_instance = null;
+      }
     }
+    if (dbInstance) return dbInstance;
   }
 
   if (globalThis.__loxer_db_instance) {
-    try {
-      globalThis.__loxer_db_instance.exec('SELECT 1;');
-      dbInstance = globalThis.__loxer_db_instance;
-      return dbInstance;
-    } catch {
+    if (globalThis.__loxer_db_instance.__isClosed) {
       clearStatementCache();
       globalThis.__loxer_db_instance = null;
+    } else {
+      try {
+        globalThis.__loxer_db_instance.exec('SELECT 1;');
+        lastDbPingTime = now;
+        dbInstance = globalThis.__loxer_db_instance;
+        return dbInstance;
+      } catch {
+        clearStatementCache();
+        globalThis.__loxer_db_instance = null;
+      }
     }
   }
 
@@ -142,6 +158,7 @@ export function getLocalDb() {
     try {
       dbInstance = initDbConnection();
       globalThis.__loxer_db_instance = dbInstance;
+      lastDbPingTime = Date.now();
     } catch (err) {
       if (pendingDb) {
         try { pendingDb.close(); } catch {}
@@ -681,6 +698,80 @@ export function getLocalDb() {
       console.warn('[localDb] system_settings setup notice:', e.message);
     }
 
+    // 31. Applicant Document Verification & Private VPS Storage Tables
+    try {
+      dbInstance.exec(`
+        CREATE TABLE IF NOT EXISTS applicant_documents (
+          id TEXT PRIMARY KEY,
+          applicant_user_id TEXT NOT NULL,
+          document_type TEXT NOT NULL,
+          original_filename TEXT NOT NULL,
+          storage_key TEXT NOT NULL UNIQUE,
+          mime_type TEXT NOT NULL,
+          file_size INTEGER NOT NULL,
+          checksum TEXT NOT NULL,
+          version_number INTEGER NOT NULL DEFAULT 1,
+          verification_status TEXT NOT NULL DEFAULT 'pending' CHECK(verification_status IN ('pending', 'under_review', 'approved', 'rejected')),
+          uploaded_at TEXT NOT NULL DEFAULT (datetime('now')),
+          reviewed_at TEXT,
+          reviewed_by TEXT,
+          rejection_reason TEXT,
+          created_at TEXT NOT NULL DEFAULT (datetime('now')),
+          updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+          deleted_at TEXT,
+          FOREIGN KEY (applicant_user_id) REFERENCES users(id) ON DELETE CASCADE,
+          FOREIGN KEY (reviewed_by) REFERENCES users(id) ON DELETE SET NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_app_docs_user ON applicant_documents(applicant_user_id);
+        CREATE INDEX IF NOT EXISTS idx_app_docs_status ON applicant_documents(verification_status);
+        CREATE INDEX IF NOT EXISTS idx_app_docs_type ON applicant_documents(document_type);
+        CREATE INDEX IF NOT EXISTS idx_app_docs_uploaded ON applicant_documents(uploaded_at);
+
+        CREATE TABLE IF NOT EXISTS document_verification_history (
+          id TEXT PRIMARY KEY,
+          applicant_document_id TEXT NOT NULL,
+          document_version_number INTEGER NOT NULL DEFAULT 1,
+          previous_status TEXT,
+          new_status TEXT NOT NULL,
+          action TEXT NOT NULL,
+          reason TEXT,
+          actor_user_id TEXT NOT NULL,
+          created_at TEXT NOT NULL DEFAULT (datetime('now')),
+          FOREIGN KEY (applicant_document_id) REFERENCES applicant_documents(id) ON DELETE CASCADE
+        );
+        CREATE INDEX IF NOT EXISTS idx_doc_hist_doc ON document_verification_history(applicant_document_id);
+
+        CREATE TABLE IF NOT EXISTS document_requirements (
+          id TEXT PRIMARY KEY,
+          job_id TEXT,
+          document_type TEXT NOT NULL,
+          title TEXT NOT NULL,
+          description TEXT,
+          is_required INTEGER NOT NULL DEFAULT 0,
+          is_active INTEGER NOT NULL DEFAULT 1,
+          allowed_file_types TEXT NOT NULL DEFAULT 'pdf,jpg,jpeg,png',
+          maximum_file_size INTEGER NOT NULL DEFAULT 5242880,
+          created_at TEXT NOT NULL DEFAULT (datetime('now')),
+          updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+        );
+        CREATE INDEX IF NOT EXISTS idx_doc_req_type ON document_requirements(document_type);
+        CREATE INDEX IF NOT EXISTS idx_doc_req_job ON document_requirements(job_id);
+
+        INSERT OR IGNORE INTO document_requirements (id, job_id, document_type, title, description, is_required, is_active, allowed_file_types, maximum_file_size) VALUES
+        ('req-cv', NULL, 'cv', 'Curriculum Vitae / Resume', 'CV terbaru format PDF/Gambar maksimal 5MB', 1, 1, 'pdf,jpg,jpeg,png', 5242880),
+        ('req-ktp', NULL, 'ktp', 'KTP / Identitas Diri', 'Foto/Scan KTP asli yang jelas dan terbaca', 1, 1, 'pdf,jpg,jpeg,png', 5242880),
+        ('req-photo', NULL, 'photo', 'Pas Foto Terbaru', 'Pas foto formal terbaru dengan latar belakang polos', 1, 1, 'jpg,jpeg,png', 5242880),
+        ('req-diploma', NULL, 'diploma', 'Ijazah Terakhir', 'Scan/Foto ijazah pendidikan formal terakhir', 1, 1, 'pdf,jpg,jpeg,png', 5242880),
+        ('req-transcript', NULL, 'transcript', 'Transkrip Nilai', 'Transkrip akademik resmi', 0, 1, 'pdf,jpg,jpeg,png', 5242880),
+        ('req-certificate', NULL, 'certificate', 'Sertifikat Keahlian / Pelatihan', 'Sertifikat kompetensi, kursus atau profesi pendukung', 0, 1, 'pdf,jpg,jpeg,png', 5242880),
+        ('req-paklaring', NULL, 'paklaring', 'Surat Pengalaman Kerja (Paklaring)', 'Surat referensi atau surat keterangan kerja dari perusahaan sebelumnya', 0, 1, 'pdf,jpg,jpeg,png', 5242880),
+        ('req-portfolio', NULL, 'portfolio', 'Portofolio / Karya', 'Kumpulan hasil karya, proyek atau studi kasus', 0, 1, 'pdf,jpg,jpeg,png', 5242880),
+        ('req-other', NULL, 'other', 'Dokumen Pendukung Lainnya', 'Dokumen tambahan seperti SKCK, SIM, dll.', 0, 1, 'pdf,jpg,jpeg,png', 5242880);
+      `);
+    } catch (e) {
+      console.warn('[localDb] document verification tables setup notice:', e.message);
+    }
+
     // Auto-record today's analytics snapshot on initialization
     try {
       recordDailyAnalyticsSnapshot();
@@ -965,17 +1056,16 @@ function runWithBusyRetry(operation, maxRetries = 3, backoffs = [50, 150, 300]) 
 export function queryOne(sql, params = []) {
   return runWithBusyRetry(() => {
     const t0 = performance.now();
-    const db = getLocalDb();
+    let db = getLocalDb();
     let stmt = getCachedStatement(db, sql);
     let result;
     try {
       result = stmt.get(...params);
     } catch (err) {
-      if (err?.code === 'ERR_INVALID_STATE' || (typeof err?.message === 'string' && err.message.toLowerCase().includes('finalized'))) {
-        const cache = dbStatementCaches.get(db);
-        if (cache) cache.delete(sql);
+      if (err?.code === 'ERR_INVALID_STATE' || (typeof err?.message === 'string' && (err.message.toLowerCase().includes('finalized') || err.message.toLowerCase().includes('database is not open')))) {
+        clearStatementCache();
+        db = getLocalDb();
         stmt = db.prepare(sql);
-        if (cache) cache.set(sql, stmt);
         result = stmt.get(...params);
       } else {
         throw err;
@@ -992,17 +1082,16 @@ export function queryOne(sql, params = []) {
 export function queryAll(sql, params = []) {
   return runWithBusyRetry(() => {
     const t0 = performance.now();
-    const db = getLocalDb();
+    let db = getLocalDb();
     let stmt = getCachedStatement(db, sql);
     let result;
     try {
       result = stmt.all(...params);
     } catch (err) {
-      if (err?.code === 'ERR_INVALID_STATE' || (typeof err?.message === 'string' && err.message.toLowerCase().includes('finalized'))) {
-        const cache = dbStatementCaches.get(db);
-        if (cache) cache.delete(sql);
+      if (err?.code === 'ERR_INVALID_STATE' || (typeof err?.message === 'string' && (err.message.toLowerCase().includes('finalized') || err.message.toLowerCase().includes('database is not open')))) {
+        clearStatementCache();
+        db = getLocalDb();
         stmt = db.prepare(sql);
-        if (cache) cache.set(sql, stmt);
         result = stmt.all(...params);
       } else {
         throw err;
@@ -1019,17 +1108,16 @@ export function queryAll(sql, params = []) {
 export function execute(sql, params = []) {
   return runWithBusyRetry(() => {
     const t0 = performance.now();
-    const db = getLocalDb();
+    let db = getLocalDb();
     let stmt = getCachedStatement(db, sql);
     let result;
     try {
       result = stmt.run(...params);
     } catch (err) {
-      if (err?.code === 'ERR_INVALID_STATE' || (typeof err?.message === 'string' && err.message.toLowerCase().includes('finalized'))) {
-        const cache = dbStatementCaches.get(db);
-        if (cache) cache.delete(sql);
+      if (err?.code === 'ERR_INVALID_STATE' || (typeof err?.message === 'string' && (err.message.toLowerCase().includes('finalized') || err.message.toLowerCase().includes('database is not open')))) {
+        clearStatementCache();
+        db = getLocalDb();
         stmt = db.prepare(sql);
-        if (cache) cache.set(sql, stmt);
         result = stmt.run(...params);
       } else {
         throw err;

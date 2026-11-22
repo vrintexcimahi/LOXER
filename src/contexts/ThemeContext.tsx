@@ -76,6 +76,7 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
     root.style.colorScheme = resolvedTheme;
 
     window.localStorage.setItem(THEME_STORAGE_KEY, preference);
+    window.dispatchEvent(new CustomEvent('loxer:theme-changed', { detail: { theme: resolvedTheme } }));
   }, [resolvedTheme, preference]);
 
   // Sync preference with backend database user_preferences

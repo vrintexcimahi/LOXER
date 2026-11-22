@@ -198,25 +198,37 @@ for (let i = 0; i < targetBatch.length; i++) {
     const destPosterPath = path.join(POSTERS_DEST_DIR, destPosterName);
     fs.copyFileSync(srcPath, destPosterPath);
 
-    // Jalankan sensor privasi visual presisi pada teks kontak
+    // Siapkan direktori dan file logo perusahaan
+    const cleanCompName = String(jobData.company_name).trim();
+    const cleanJobTitle = String(jobData.title).trim();
+    const slug = cleanCompName.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || `comp-${Date.now()}`;
+    const COMPANIES_DEST_DIR = path.resolve('public/uploads/companies');
+    if (!fs.existsSync(COMPANIES_DEST_DIR)) fs.mkdirSync(COMPANIES_DEST_DIR, { recursive: true });
+    const logoFileName = `${slug}.png`;
+    const destLogoPath = path.join(COMPANIES_DEST_DIR, logoFileName);
+    let logoPublicUrl = null;
+
+    // Jalankan sensor privasi visual presisi pada teks kontak & QR code, serta ekstrak logo
     try {
-      if (Array.isArray(jobData.contact_boxes) && jobData.contact_boxes.length > 0) {
-        const boxesJson = JSON.stringify(jobData.contact_boxes);
-        const escaped = boxesJson.replace(/"/g, '\\"');
-        execSync(`python scripts/censor_single_poster.py "${destPosterPath}" --boxes "${escaped}"`, { stdio: 'inherit' });
-      } else {
-        execSync(`python scripts/censor_single_poster.py "${destPosterPath}"`, { stdio: 'inherit' });
+      const boxes = Array.isArray(jobData.contact_boxes) ? jobData.contact_boxes : [];
+      const boxesJson = JSON.stringify(boxes).replace(/"/g, '\\"');
+      let cmd = `python scripts/censor_single_poster.py "${destPosterPath}" --save-logo "${destLogoPath}"`;
+      if (boxes.length > 0) cmd += ` --boxes "${boxesJson}"`;
+      if (Array.isArray(jobData.logo_box) && jobData.logo_box.length === 4) {
+        const logoBoxJson = JSON.stringify(jobData.logo_box).replace(/"/g, '\\"');
+        cmd += ` --logo-box "${logoBoxJson}"`;
+      }
+      execSync(cmd, { stdio: 'inherit' });
+      if (fs.existsSync(destLogoPath)) {
+        logoPublicUrl = `/uploads/companies/${logoFileName}`;
       }
     } catch (e) {
-      console.warn('   ⚠️ Gagal sensor gambar visual:', e.message);
+      console.warn('   ⚠️ Gagal sensor gambar visual / ekstrak logo:', e.message);
     }
 
     const posterPublicUrl = `/uploads/posters/${destPosterName}`;
 
     // 5. Simpan / Temukan Perusahaan
-    const cleanCompName = String(jobData.company_name).trim();
-    const cleanJobTitle = String(jobData.title).trim();
-
     // Check duplicate by title + company
     const existingJob = db.prepare(`
       SELECT j.id FROM job_listings j
@@ -237,15 +249,15 @@ for (let i = 0; i < targetBatch.length; i++) {
       continue;
     }
 
-    let company = db.prepare('SELECT id, name FROM companies WHERE LOWER(name) = LOWER(?)').get(cleanCompName);
+    let company = db.prepare('SELECT id, name, logo_url FROM companies WHERE LOWER(name) = LOWER(?)').get(cleanCompName);
 
     const now = new Date().toISOString();
 
     if (!company) {
       const companyId = crypto.randomUUID();
       db.prepare(`
-        INSERT INTO companies (id, user_id, name, industry, city, description, website, verified, created_at, updated_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?)
+        INSERT INTO companies (id, user_id, name, industry, city, description, website, logo_url, verified, created_at, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)
       `).run(
         companyId,
         defaultAdminId,
@@ -254,10 +266,15 @@ for (let i = 0; i < targetBatch.length; i++) {
         jobData.location_city || 'Bandung / Cimahi',
         `Perusahaan terverifikasi resmi: ${cleanCompName}`,
         jobData.application_url?.startsWith('http') ? jobData.application_url : '',
+        logoPublicUrl || '',
         now,
         now
       );
-      company = { id: companyId, name: cleanCompName };
+      company = { id: companyId, name: cleanCompName, logo_url: logoPublicUrl || '' };
+    } else if (logoPublicUrl) {
+      // Global logic: Authentic logo extracted from poster always updates company profile photo
+      db.prepare('UPDATE companies SET logo_url = ?, updated_at = ? WHERE id = ?').run(logoPublicUrl, now, company.id);
+      company.logo_url = logoPublicUrl;
     }
 
     // 6. Simpan Lowongan ke job_listings

@@ -20,6 +20,7 @@ if [ -f "data/loxer.db" ]; then
   LATEST_BACKUP_DB="data/backups/loxer_$(date +%Y%m%d_%H%M%S).db"
   cp data/loxer.db "$LATEST_BACKUP_DB"
   echo "✔ Database SQLite dicadangkan ke $LATEST_BACKUP_DB (WAL flushed)"
+  ls -1t data/backups/loxer_*.db 2>/dev/null | tail -n +6 | xargs -r rm -f
 fi
 if [ -f ".env" ]; then
   cp .env data/backups/.env.prod.bak

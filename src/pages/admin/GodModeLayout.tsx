@@ -55,6 +55,7 @@ const CORE_ITEMS: NavItem[] = [
   { href: '/admin/dashboard', label: 'Dashboard Admin', description: 'Pantau statistik dan kesehatan platform', icon: Home },
   { href: '/admin/users', label: 'Manajemen Users', description: 'Kelola akun, role, device intelligence & akses', icon: Users },
   { href: '/admin/applications', label: 'Pelamar', description: 'Monitor semua kandidat lintas perusahaan', icon: ListChecks },
+  { href: '/admin/documents', label: 'Verifikasi Dokumen', description: 'Audit berkas KTP, Ijazah, CV & paklaring', icon: ShieldCheck },
   { href: '/admin/companies', label: 'Perusahaan', description: 'Verifikasi profil dan aktivitas bisnis', icon: Building2 },
 ];
 

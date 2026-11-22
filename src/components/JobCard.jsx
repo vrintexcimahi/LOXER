@@ -15,7 +15,6 @@ import {
   Pin,
 } from 'lucide-react';
 import { useAppAccess } from '../contexts/AppAccessContext';
-import { censorJobText } from '../lib/contactPrivacyService';
 
 dayjs.extend(relativeTime);
 dayjs.locale('id');
@@ -27,10 +26,6 @@ const SALARY_TYPE_LABELS = {
   D: '/ hari',
   H: '/ jam',
 };
-
-function stripHtml(value) {
-  return (value || '').replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
-}
 
 function formatRupiah(value) {
   if (value === null || value === undefined || value === '') return null;
@@ -159,9 +154,6 @@ function getProviderBadge(site) {
 
 export default function JobCard({ job, onSelectJob }) {
   const { requireApp } = useAppAccess();
-  const rawSummary = stripHtml(job.description);
-  const sanitizedSummary = censorJobText(rawSummary, job.locations);
-  const shortSummary = sanitizedSummary.length > 150 ? `${sanitizedSummary.slice(0, 150)}...` : sanitizedSummary;
   const isRemote = (job.locations || '').toLowerCase().includes('remote');
   const provider = getProviderBadge(job.site);
   const ProviderIcon = provider.icon;
@@ -197,9 +189,8 @@ export default function JobCard({ job, onSelectJob }) {
   // Company logo / initial
   const companyName = job.company || job.companies?.name || 'Perusahaan';
   const initial = (companyName[0] || 'P').toUpperCase();
-  const logoUrl = (job.company_logo || job.companies?.logo_url)
-    ? `${(job.company_logo || job.companies?.logo_url || '').split('?')[0]}?v=clean-v2`
-    : null;
+  const rawLogo = (job.company_logo || job.companies?.logo_url || '').split('?')[0];
+  const logoUrl = rawLogo ? `${rawLogo}?v=real-v3` : null;
 
   return (
     <div
@@ -306,11 +297,6 @@ export default function JobCard({ job, onSelectJob }) {
           </span>
         </div>
 
-        {/* Description snippet (Desktop only) */}
-        <p className="hidden sm:block text-[11px] text-slate-600 dark:text-slate-400 line-clamp-2 leading-relaxed">
-          {shortSummary || 'Deskripsi lowongan pekerjaan tidak tersedia.'}
-        </p>
-
         {/* Mobile Action Button (1 column) */}
         <div className="sm:hidden pt-1.5 border-t border-slate-100 dark:border-white/5">
           <button
@@ -338,7 +324,7 @@ export default function JobCard({ job, onSelectJob }) {
                 className="flex-1 inline-flex items-center justify-center gap-1.5 rounded-xl bg-gradient-to-r from-sky-500 to-cyan-400 px-3 py-2 text-xs font-bold text-slate-950 shadow-md shadow-sky-500/20 transition-all hover:from-sky-400 hover:to-cyan-300 active:scale-[0.98] cursor-pointer"
               >
                 <ArrowUpRight className="h-3.5 w-3.5" />
-                Lamar di LOXER
+                Lamar
               </button>
             </>
           ) : (
@@ -354,7 +340,7 @@ export default function JobCard({ job, onSelectJob }) {
                 className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-gradient-to-r from-sky-500 to-cyan-400 px-3 py-2 text-xs font-bold text-slate-950 shadow-md shadow-sky-500/20 transition-all hover:from-sky-400 hover:to-cyan-300 active:scale-[0.98] cursor-pointer"
               >
                 <ArrowUpRight className="h-3.5 w-3.5" />
-                Lamar Sekarang
+                Lamar
               </a>
             </>
           )}

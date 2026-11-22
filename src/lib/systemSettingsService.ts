@@ -336,14 +336,20 @@ export const DEFAULT_SYSTEM_SETTINGS: SystemSettings = {
 
 const STORAGE_KEY = 'loxer_system_settings_v1';
 
+let latestAppliedSettings: SystemSettings | null = null;
+let themeChangeListenerAttached = false;
+
 /**
  * Injeksi CSS variables ke DOM secara real-time
  */
 export function applySystemSettingsToDom(settings: SystemSettings): void {
   if (typeof document === 'undefined') return;
 
+  latestAppliedSettings = settings;
   const root = document.documentElement;
   const { theme, assets, general } = settings;
+  const defTheme = DEFAULT_SYSTEM_SETTINGS.theme;
+  const isDark = root.classList.contains('dark');
 
   // 1. Theme Color CSS Variables
   root.style.setProperty('--color-primary', theme.primaryColor);
@@ -371,32 +377,65 @@ export function applySystemSettingsToDom(settings: SystemSettings): void {
     '--gradient-badge',
     `linear-gradient(90deg, ${theme.accentCyan}, ${theme.primaryColor})`
   );
-  root.style.setProperty(
-    '--gradient-subtle',
-    `linear-gradient(135deg, ${theme.bgLightStart} 0%, ${theme.bgLightEnd} 100%)`
-  );
 
-  // Dynamic light/dark backgrounds & surfaces
-  const isDark = root.classList.contains('dark');
-
-  if (isDark) {
-    root.style.setProperty('--app-bg', theme.bgDarkStart);
-    root.style.setProperty('--app-surface', theme.surfaceDark);
-    root.style.setProperty('--app-border', theme.borderDark);
-    root.style.setProperty('--app-text', theme.textDark);
+  const hasCustomSubtle =
+    theme.bgLightStart !== defTheme.bgLightStart ||
+    theme.bgLightEnd !== defTheme.bgLightEnd ||
+    theme.bgDarkStart !== defTheme.bgDarkStart ||
+    theme.bgDarkEnd !== defTheme.bgDarkEnd;
+  if (hasCustomSubtle) {
     root.style.setProperty(
-      '--glass-page',
-      `radial-gradient(ellipse at top left, ${theme.bgDarkEnd} 0%, ${theme.bgDarkStart} 100%)`
+      '--gradient-subtle',
+      isDark
+        ? `linear-gradient(135deg, ${theme.bgDarkStart} 0%, ${theme.bgDarkEnd} 100%)`
+        : `linear-gradient(135deg, ${theme.bgLightStart} 0%, ${theme.bgLightEnd} 100%)`
     );
   } else {
-    root.style.setProperty('--app-bg', theme.bgLightStart);
-    root.style.setProperty('--app-surface', theme.surfaceLight);
-    root.style.setProperty('--app-border', theme.borderLight);
-    root.style.setProperty('--app-text', theme.textLight);
+    root.style.removeProperty('--gradient-subtle');
+  }
+
+  // Dynamic light/dark backgrounds & surfaces: fall back to CSS :root / html.dark tokens unless customized
+  const hasCustomBg = isDark
+    ? theme.bgDarkStart !== defTheme.bgDarkStart || theme.bgDarkEnd !== defTheme.bgDarkEnd
+    : theme.bgLightStart !== defTheme.bgLightStart || theme.bgLightEnd !== defTheme.bgLightEnd;
+  if (hasCustomBg) {
+    root.style.setProperty('--app-bg', isDark ? theme.bgDarkStart : theme.bgLightStart);
     root.style.setProperty(
       '--glass-page',
-      `radial-gradient(ellipse at top left, ${theme.bgLightStart} 0%, ${theme.bgLightEnd} 100%)`
+      isDark
+        ? `radial-gradient(ellipse at top left, ${theme.bgDarkEnd} 0%, ${theme.bgDarkStart} 100%)`
+        : `radial-gradient(ellipse at top left, ${theme.bgLightStart} 0%, ${theme.bgLightEnd} 100%)`
     );
+  } else {
+    root.style.removeProperty('--app-bg');
+    root.style.removeProperty('--glass-page');
+  }
+
+  const hasCustomSurface = isDark
+    ? theme.surfaceDark !== defTheme.surfaceDark
+    : theme.surfaceLight !== defTheme.surfaceLight;
+  if (hasCustomSurface) {
+    root.style.setProperty('--app-surface', isDark ? theme.surfaceDark : theme.surfaceLight);
+  } else {
+    root.style.removeProperty('--app-surface');
+  }
+
+  const hasCustomBorder = isDark
+    ? theme.borderDark !== defTheme.borderDark
+    : theme.borderLight !== defTheme.borderLight;
+  if (hasCustomBorder) {
+    root.style.setProperty('--app-border', isDark ? theme.borderDark : theme.borderLight);
+  } else {
+    root.style.removeProperty('--app-border');
+  }
+
+  const hasCustomText = isDark
+    ? theme.textDark !== defTheme.textDark
+    : theme.textLight !== defTheme.textLight;
+  if (hasCustomText) {
+    root.style.setProperty('--app-text', isDark ? theme.textDark : theme.textLight);
+  } else {
+    root.style.removeProperty('--app-text');
   }
 
   // 2. Favicon update
@@ -808,6 +847,13 @@ export function playSystemSound(
  */
 export function initSystemSettings(): void {
   if (typeof window === 'undefined') return;
+
+  if (!themeChangeListenerAttached) {
+    themeChangeListenerAttached = true;
+    window.addEventListener('loxer:theme-changed', () => {
+      applySystemSettingsToDom(latestAppliedSettings ?? getCachedSystemSettings());
+    });
+  }
 
   // Apply immediately from storage
   try {

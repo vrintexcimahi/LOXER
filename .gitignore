@@ -46,3 +46,7 @@ data/*.local_backup
 data/smart_add_checkpoint.json
 public/uploads/posters/
 artifacts/
+__pycache__/
+*.pyc
+data/*.log
+data/multiworker_status.json

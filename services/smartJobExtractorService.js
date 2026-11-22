@@ -185,11 +185,12 @@ Ketentuan Penyesuaian Konten LOXER:
 12. "contact_phone": Nomor WhatsApp atau nomor telepon HRD/rekruter jika tercantum di poster.
 13. "ai_notes": Catatan singkat analisis AI mengenai akurasi poster, keaslian (waspada penipuan/gratis), atau informasi tambahan penting.
 14. "confidence_score": Estimasi keyakinan AI terhadap data yang diekstrak (angka 50 - 99).
-15. "contact_boxes": Array koordinat kotak pembatas [ [ymin, xmin, ymax, xmax], ... ] dari SELURUH TEKS INFORMASI KONTAK yang tercantum pada gambar poster (meliputi: alamat email, nomor telepon/WhatsApp, tautan / link pendaftaran eksternal / URL / website, kode format subjek lamaran, atau username media sosial kontak). Skala integer 0 sampai 1000 (contoh: [[628, 339, 647, 661]]).
+15. "contact_boxes": Array koordinat kotak pembatas [ [ymin, xmin, ymax, xmax], ... ] dari SELURUH TEKS INFORMASI KONTAK dan KOTAK SCAN BARCODE / QR CODE lamaran yang tercantum pada gambar poster (meliputi: barcode atau QR code pendaftaran/scan lamaran, alamat email, nomor telepon/WhatsApp, tautan / link pendaftaran eksternal / URL / website, kode format subjek lamaran, atau username media sosial kontak). Skala integer 0 sampai 1000 (contoh: [[628, 339, 647, 661]]).
     *** ATURAN SANGAT KETAT & KRUSIAL ***:
-    - KOTAK PEMBATAS HANYA MEMBUNGKUS TEKS NILAI KONTAKNYA SAJA (JANGAN pernah mengikutsertakan label seperti 'Email :', 'Subject :', 'Atau melalui link :', 'APPLY NOW!', 'Follow Instagram:', 'Office:').
-    - Kotak pembatas harus menempel ketat dan pas pada teks nilai kontak tersebut.
-    - Jika tidak ada informasi kontak pada gambar, isi [].
+    - Untuk teks kontak: KOTAK PEMBATAS HANYA MEMBUNGKUS TEKS NILAI KONTAKNYA SAJA (JANGAN pernah mengikutsertakan label seperti 'Email :', 'Subject :', 'Atau melalui link :', 'APPLY NOW!', 'Follow Instagram:', 'Office:').
+    - Untuk BARCODE / QR CODE: Bungkus seluruh kotak matriks QR code / barcode pendaftaran secara penuh agar dapat disensor secara total.
+    - Jika tidak ada informasi kontak atau barcode pada gambar, isi [].
+16. "logo_box": Koordinat kotak pembatas [ymin, xmin, ymax, xmax] dari LOGO / BRANDMARK / LAMBANG resmi perusahaan pada poster (biasanya terletak di sudut atas kiri/kanan atau header poster). Skala integer 0 sampai 1000 (contoh: [14, 73, 114, 198]). Jika tidak ada logo perusahaan, isi null.
 
 Format output WAJIB HANYA JSON murni tanpa markdown, tanpa backtick, sesuai skema berikut:
 {
@@ -208,7 +209,8 @@ Format output WAJIB HANYA JSON murni tanpa markdown, tanpa backtick, sesuai skem
   "contact_phone": "...",
   "ai_notes": "...",
   "confidence_score": 95,
-  "contact_boxes": [[628, 339, 647, 661]]
+  "contact_boxes": [[628, 339, 647, 661]],
+  "logo_box": [14, 73, 114, 198]
 }`;
 
   const userContent = [];
@@ -318,6 +320,7 @@ Format output WAJIB HANYA JSON murni tanpa markdown, tanpa backtick, sesuai skem
           contact_phone: (parsed.contact_phone || '').trim(),
           poster_url: imageBase64 ? imageBase64 : '',
           contact_boxes: Array.isArray(parsed.contact_boxes) ? parsed.contact_boxes : [],
+          logo_box: Array.isArray(parsed.logo_box) && parsed.logo_box.length === 4 ? parsed.logo_box : null,
           ai_notes: (parsed.ai_notes || 'Diekstrak & disesuaikan otomatis oleh Agen AI Gemini 3.8 LOXER').trim(),
           confidence_score: typeof parsed.confidence_score === 'number' ? parsed.confidence_score : 90,
           extracted_at: new Date().toISOString(),

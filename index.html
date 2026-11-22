@@ -10,6 +10,21 @@
     <link rel="icon" type="image/png" sizes="256x256" href="/branding/icon256.png" />
     <link rel="shortcut icon" href="/branding/icon32.png" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=5.0, viewport-fit=cover" />
+    <script>
+      (function () {
+        try {
+          var pref = window.localStorage.getItem('loxer-theme');
+          var isDark =
+            pref === 'dark' ||
+            ((pref !== 'light') && window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches);
+          var root = document.documentElement;
+          root.classList.toggle('dark', isDark);
+          root.classList.toggle('theme-dark', isDark);
+          root.classList.toggle('theme-light', !isDark);
+          root.style.colorScheme = isDark ? 'dark' : 'light';
+        } catch (e) {}
+      })();
+    </script>
     <title>LOXER - Platform Rekrutmen Indonesia</title>
     <meta
       name="description"

@@ -4,6 +4,7 @@ import { supabase } from '../lib/supabase';
 import type { Notification as AppNotification } from '../lib/types';
 import { useRealtimeSync } from './useRealtimeSync';
 import { navigateTo } from '../lib/navigation';
+import { playVerificationSuccessChime, playTactileChime } from '../lib/audioToneService';
 
 export default function useNotifications(limit = 10) {
   const { user } = useAuth();
@@ -60,24 +61,51 @@ export default function useNotifications(limit = 10) {
       // Check for incoming new unread notifications if already initialized
       if (!isInitialRef.current) {
         const newUnread = items.filter((item) => !item.is_read && !knownIdsRef.current.has(item.id));
-        if (newUnread.length > 0 && typeof window !== 'undefined' && 'Notification' in window && window.Notification.permission === 'granted') {
-          const latest = newUnread[0];
-          try {
-            const systemNotif = new window.Notification(latest.title || 'Notifikasi Baru LOXER', {
+        if (newUnread.length > 0) {
+          const hasDocApproval = newUnread.some((item) => item.type === 'document_approved');
+          if (hasDocApproval) {
+            playVerificationSuccessChime();
+          } else {
+            playTactileChime();
+          }
+
+          if (typeof window !== 'undefined' && 'Notification' in window && window.Notification.permission === 'granted') {
+            const latest = newUnread[0];
+            const targetUrl = (latest.metadata?.link as string) || (latest.metadata?.url as string) || '/seeker/profile';
+            const notifOptions: NotificationOptions = {
               body: latest.message,
               icon: '/branding/icon192.png',
               badge: '/branding/icon32.png',
               tag: latest.id,
-            });
-            systemNotif.onclick = () => {
-              window.focus();
-              const targetUrl = (latest.metadata?.link as string) || (latest.metadata?.url as string);
-              if (targetUrl) {
-                navigateTo(targetUrl);
-              }
+              data: { url: targetUrl },
             };
-          } catch {
-            // ignore if notification display is blocked by browser policy
+
+            // Use ServiceWorkerRegistration.showNotification if available (prevents Android Chrome illegal constructor)
+            if ('serviceWorker' in navigator && navigator.serviceWorker.controller) {
+              navigator.serviceWorker.ready.then((reg) => {
+                reg.showNotification(latest.title || 'Notifikasi Baru LOXER', notifOptions);
+              }).catch(() => {
+                try {
+                  const systemNotif = new window.Notification(latest.title || 'Notifikasi Baru LOXER', notifOptions);
+                  systemNotif.onclick = () => {
+                    window.focus();
+                    if (targetUrl) navigateTo(targetUrl);
+                  };
+                } catch {
+                  // ignore
+                }
+              });
+            } else {
+              try {
+                const systemNotif = new window.Notification(latest.title || 'Notifikasi Baru LOXER', notifOptions);
+                systemNotif.onclick = () => {
+                  window.focus();
+                  if (targetUrl) navigateTo(targetUrl);
+                };
+              } catch {
+                // ignore
+              }
+            }
           }
         }
       }

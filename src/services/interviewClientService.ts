@@ -1,6 +1,7 @@
 /**
  * LOXER AI Live Interview Client Service
- * Interacts with /api/local/interview endpoints
+ * Interacts with /api/local/interview and /api/interview endpoints
+ * Full WebRTC Signaling & Server-Side Neural Voice Engine
  */
 
 export interface InterviewQuestion {
@@ -123,6 +124,128 @@ export async function recordInterviewTurn(params: {
   }
 
   return resp.json();
+}
+
+/**
+ * Conversational AI Turn Response: Evaluates answer, gives warm feedback, transitions to next question, returns pre-warmed audio
+ */
+export async function submitAiTurnRespond(params: {
+  session_id: string;
+  candidate_answer: string;
+  question_index: number;
+  persona?: 'female' | 'male';
+}): Promise<{
+  success: boolean;
+  ai_response_text: string;
+  audio_url?: string | null;
+  is_finished: boolean;
+  next_question_idx: number;
+  next_question?: InterviewQuestion | null;
+}> {
+  const resp = await fetch('/api/local/interview/turn/ai-respond', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...getAuthHeaders() },
+    body: JSON.stringify(params),
+  });
+
+  if (!resp.ok) {
+    const err = await resp.json().catch(() => ({}));
+    throw new Error(err.error || `Gagal memproses giliran bicara AI (${resp.status})`);
+  }
+
+  return resp.json();
+}
+
+/**
+ * Request server-side neural Indonesian voice synthesis via EdgeTTS
+ */
+export async function requestVoiceTts(params: {
+  text: string;
+  persona?: 'female' | 'male';
+  voice?: string;
+}): Promise<{ success: boolean; audio_url: string; cached?: boolean }> {
+  const resp = await fetch('/api/local/interview/voice/tts', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...getAuthHeaders() },
+    body: JSON.stringify(params),
+  });
+
+  if (!resp.ok) {
+    const err = await resp.json().catch(() => ({}));
+    throw new Error(err.error || `Sintesis suara gagal (${resp.status})`);
+  }
+
+  return resp.json();
+}
+
+/**
+ * Request server-side speech-to-text audio transcription via faster-whisper
+ */
+export async function requestVoiceStt(params: {
+  audio_base64: string;
+  mime_type?: string;
+}): Promise<{ success: boolean; text: string }> {
+  const resp = await fetch('/api/local/interview/voice/stt', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...getAuthHeaders() },
+    body: JSON.stringify(params),
+  });
+
+  if (!resp.ok) {
+    const err = await resp.json().catch(() => ({}));
+    throw new Error(err.error || `Transkripsi suara gagal (${resp.status})`);
+  }
+
+  return resp.json();
+}
+
+/**
+ * WebRTC Signaling Offer Exchange
+ */
+export async function sendRtcOffer(params: {
+  session_id: string;
+  sdp: string;
+}): Promise<{ success: boolean; rtc_session_id?: string; sdp?: string }> {
+  const resp = await fetch('/api/local/interview/rtc/offer', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...getAuthHeaders() },
+    body: JSON.stringify(params),
+  });
+
+  if (!resp.ok) {
+    return { success: false };
+  }
+
+  return resp.json();
+}
+
+/**
+ * WebRTC Signaling ICE Candidate Exchange
+ */
+export async function sendRtcCandidate(params: {
+  session_id: string;
+  candidate: RTCIceCandidateInit;
+}): Promise<{ success: boolean }> {
+  const resp = await fetch('/api/local/interview/rtc/candidate', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...getAuthHeaders() },
+    body: JSON.stringify(params),
+  });
+
+  return resp.json().catch(() => ({ success: false }));
+}
+
+/**
+ * Instant Barge-in Interruption Signal
+ */
+export async function sendInterviewInterrupt(sessionId: string): Promise<{ success: boolean }> {
+  const resp = await fetch('/api/local/interview/interrupt', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...getAuthHeaders() },
+    body: JSON.stringify({ session_id: sessionId }),
+  });
+
+  return resp.json().catch(() => ({ success: false }));
 }
 
 export async function evaluateInterviewSession(sessionId: string): Promise<InterviewScorecard> {

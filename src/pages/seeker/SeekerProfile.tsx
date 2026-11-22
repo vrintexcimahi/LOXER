@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Plus, Trash2, Save, User, MapPin, Phone, GraduationCap, Briefcase, Tag, Camera, Sparkles } from 'lucide-react';
+import { Plus, Trash2, Save, User, MapPin, Phone, GraduationCap, Briefcase, Tag, Camera, Sparkles, BadgeCheck } from 'lucide-react';
 import SeekerLayout from '../../components/layout/SeekerLayout';
 import { supabase } from '../../lib/supabase';
 import { useAuth } from '../../contexts/useAuth';
 import { SeekerProfile as SeekerProfileType, SeekerEducation, SeekerExperience, SeekerSkill } from '../../lib/types';
 import MyDevicesSection from '../../components/ui/MyDevicesSection';
 import { compressImageFile, formatFileSize } from '../../lib/imageCompressor';
+import ApplicantDocumentVerificationSection from '../../components/documents/ApplicantDocumentVerificationSection';
 
 export default function SeekerProfile() {
   const { user } = useAuth();
@@ -19,6 +20,7 @@ export default function SeekerProfile() {
   const [newSkill, setNewSkill] = useState('');
   const [compressingPhoto, setCompressingPhoto] = useState(false);
   const [compressionStats, setCompressionStats] = useState<string | null>(null);
+  const [isFullyVerified, setIsFullyVerified] = useState(false);
 
   const [form, setForm] = useState({
     full_name: '', phone: '', domicile_city: '', about: '',
@@ -50,6 +52,24 @@ export default function SeekerProfile() {
       setEducation(eduRes.data || []);
       setExperience(expRes.data || []);
       setSkills(skillRes.data || []);
+
+      try {
+        const token =
+          localStorage.getItem('loxer_local_auth_token') ||
+          localStorage.getItem('loxer_auth_token') ||
+          '';
+        const docRes = await fetch('/api/me/documents', {
+          headers: token ? { Authorization: `Bearer ${token}` } : {},
+        });
+        if (docRes.ok) {
+          const docData = await docRes.json();
+          if (docData?.data?.summary?.overall_status === 'fully_verified') {
+            setIsFullyVerified(true);
+          }
+        }
+      } catch {
+        // non-blocking
+      }
     }
     setLoading(false);
   }, [user]);
@@ -168,7 +188,15 @@ export default function SeekerProfile() {
       <div className="max-w-3xl">
         <div className="flex items-center justify-between mb-6">
           <div>
-            <h1 className="text-2xl font-black text-slate-800">Profil Saya</h1>
+            <div className="flex items-center gap-2">
+              <h1 className="text-2xl font-black text-slate-800">Profil Saya</h1>
+              {isFullyVerified && (
+                <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-bold bg-sky-500/10 text-sky-600 border border-sky-500/30" title="Akun Pelamar Terverifikasi Resmi LOXER">
+                  <BadgeCheck className="w-4 h-4 text-sky-500 fill-sky-100" />
+                  Terverifikasi
+                </span>
+              )}
+            </div>
             <p className="text-slate-500 text-sm mt-1">Profilmu adalah CVmu — lengkapi untuk peluang lebih baik</p>
           </div>
           <button
@@ -216,6 +244,11 @@ export default function SeekerProfile() {
                 />
               ) : (
                 <User className="w-10 h-10 text-sky-300" />
+              )}
+              {isFullyVerified && (
+                <div className="absolute top-1 right-1 z-10 p-0.5 rounded-full bg-sky-500 text-white shadow-md" title="Identitas Pelamar Terverifikasi">
+                  <BadgeCheck className="w-3.5 h-3.5" />
+                </div>
               )}
               {compressingPhoto && (
                 <div className="absolute inset-0 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center">
@@ -458,6 +491,11 @@ export default function SeekerProfile() {
           <Save className="w-4 h-4" />
           {saving ? 'Menyimpan...' : saved ? 'Profil Tersimpan!' : 'Simpan Profil'}
         </button>
+
+        {/* Applicant Document Upload & Verification Section */}
+        <div className="pt-2">
+          <ApplicantDocumentVerificationSection />
+        </div>
 
         {/* User Self-Service Device Management */}
         <div className="pt-4">

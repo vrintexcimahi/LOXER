@@ -38,9 +38,334 @@ import {
 import {
   generateInterviewQuestions,
   evaluateInterviewTranscript,
+  synthesizeSpeechAudio,
+  transcribeAudioBuffer,
+  generateAiTurnResponse,
+  handleRtcSignalingOffer,
+  handleRtcSignalingCandidate,
+  handleInterviewInterrupt,
 } from './interviewService.js';
+import {
+  getApplicantDocumentsData,
+  saveApplicantDocument,
+  getAuthorizedDocumentFile,
+  deleteApplicantDocument,
+  getAdminVerificationQueue,
+  getAdminDocumentDetail,
+  adminApproveDocument,
+  adminRequestCorrection,
+  extractDocumentOcrWithAi,
+  syncOcrDataToSeekerProfile,
+} from './documentVerificationService.js';
 
 const PUBLIC_UPLOADS_DIR = path.resolve(process.cwd(), 'public', 'uploads');
+
+// ---------------------------------------------------------------------------
+// Document Verification Handlers (Applicant & Admin)
+// ---------------------------------------------------------------------------
+async function handleGetMyDocuments(req, res) {
+  const user = verifyUserToken(req);
+  if (!user) {
+    return sendJson(res, 401, { message: 'Unauthorized: Sesi pengguna tidak ditemukan.' });
+  }
+  try {
+    const db = getLocalDb();
+    const data = getApplicantDocumentsData(db, user.id);
+    return sendJson(res, 200, { ok: true, data });
+  } catch (err) {
+    console.error('[handleGetMyDocuments] Error:', err);
+    return sendJson(res, err.status || 500, { message: err.message || 'Gagal memuat dokumen pelamar.' });
+  }
+}
+
+async function handleUploadMyDocument(req, res) {
+  const user = verifyUserToken(req);
+  if (!user) {
+    return sendJson(res, 401, { message: 'Unauthorized: Sesi pengguna tidak ditemukan.' });
+  }
+  try {
+    const body = await parseJsonBody(req);
+    const db = getLocalDb();
+    const result = saveApplicantDocument(db, user.id, body);
+    return sendJson(res, 201, {
+      ok: true,
+      message: 'Dokumen berhasil diunggah.',
+      data: result,
+    });
+  } catch (err) {
+    console.error('[handleUploadMyDocument] Error:', err);
+    return sendJson(res, err.status || 400, { message: err.message || 'Gagal mengunggah dokumen.' });
+  }
+}
+
+async function handleGetMyDocumentDetail(req, res, documentId) {
+  const user = verifyUserToken(req);
+  if (!user) {
+    return sendJson(res, 401, { message: 'Unauthorized: Sesi pengguna tidak ditemukan.' });
+  }
+  try {
+    const db = getLocalDb();
+    const doc = db.prepare(`
+      SELECT id, document_type, original_filename, mime_type, file_size, version_number,
+             verification_status, uploaded_at, reviewed_at, rejection_reason
+      FROM applicant_documents
+      WHERE id = ? AND applicant_user_id = ? AND deleted_at IS NULL
+    `).get(documentId, user.id);
+    if (!doc) {
+      return sendJson(res, 404, { message: 'Dokumen tidak ditemukan.' });
+    }
+    return sendJson(res, 200, { ok: true, document: doc });
+  } catch (err) {
+    return sendJson(res, err.status || 500, { message: err.message || 'Gagal mengambil detail dokumen.' });
+  }
+}
+
+async function handleGetMyDocumentContent(req, res, documentId) {
+  const user = verifyUserToken(req);
+  if (!user) {
+    return sendJson(res, 401, { message: 'Unauthorized: Sesi pengguna tidak ditemukan.' });
+  }
+  try {
+    const db = getLocalDb();
+    const fileInfo = getAuthorizedDocumentFile(db, documentId, user, false);
+    if (!res.headersSent) {
+      res.statusCode = 200;
+      res.setHeader('Content-Type', fileInfo.mimeType);
+      res.setHeader('Content-Disposition', `inline; filename="${fileInfo.originalFilename}"`);
+      res.setHeader('Content-Length', fileInfo.fileSize);
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      res.setHeader('Cache-Control', 'private, no-cache, no-store, must-revalidate');
+    }
+    const stream = fs.createReadStream(fileInfo.filePath);
+    stream.on('error', (streamErr) => {
+      console.error('[handleGetMyDocumentContent] Stream error:', streamErr);
+      if (!res.headersSent) sendJson(res, 500, { message: 'Gagal membaca berkas dokumen.' });
+    });
+    return stream.pipe(res);
+  } catch (err) {
+    return sendJson(res, err.status || 500, { message: err.message || 'Gagal memuat berkas dokumen.' });
+  }
+}
+
+async function handleDeleteMyDocument(req, res, documentId) {
+  const user = verifyUserToken(req);
+  if (!user) {
+    return sendJson(res, 401, { message: 'Unauthorized: Sesi pengguna tidak ditemukan.' });
+  }
+  try {
+    const db = getLocalDb();
+    const updatedSummary = deleteApplicantDocument(db, user.id, documentId);
+    return sendJson(res, 200, {
+      ok: true,
+      message: 'Dokumen berhasil dihapus.',
+      summary: updatedSummary,
+    });
+  } catch (err) {
+    return sendJson(res, err.status || 400, { message: err.message || 'Gagal menghapus dokumen.' });
+  }
+}
+
+async function handleMyDocumentOcr(req, res, documentId) {
+  const user = verifyUserToken(req);
+  if (!user) {
+    return sendJson(res, 401, { message: 'Unauthorized: Sesi pengguna tidak ditemukan.' });
+  }
+  try {
+    const db = getLocalDb();
+    const doc = db.prepare('SELECT id, applicant_user_id FROM applicant_documents WHERE id = ? AND deleted_at IS NULL').get(documentId);
+    if (!doc) {
+      return sendJson(res, 404, { message: 'Dokumen tidak ditemukan.' });
+    }
+    if (doc.applicant_user_id !== user.id) {
+      return sendJson(res, 403, { message: 'Akses ditolak: Bukan pemilik dokumen.' });
+    }
+    const result = await extractDocumentOcrWithAi(db, user.id, documentId);
+    return sendJson(res, 200, {
+      ok: true,
+      message: 'Audit AI OCR berhasil.',
+      data: result,
+    });
+  } catch (err) {
+    console.error('[handleMyDocumentOcr] Error:', err);
+    return sendJson(res, err.status || 500, { message: err.message || 'Gagal mengekstrak OCR dokumen.' });
+  }
+}
+
+async function handleSyncMyDocumentProfile(req, res, documentId) {
+  const user = verifyUserToken(req);
+  if (!user) {
+    return sendJson(res, 401, { message: 'Unauthorized: Sesi pengguna tidak ditemukan.' });
+  }
+  try {
+    const body = await parseJsonBody(req);
+    const db = getLocalDb();
+    const doc = db.prepare('SELECT id, applicant_user_id FROM applicant_documents WHERE id = ? AND deleted_at IS NULL').get(documentId);
+    if (!doc) {
+      return sendJson(res, 404, { message: 'Dokumen tidak ditemukan.' });
+    }
+    if (doc.applicant_user_id !== user.id) {
+      return sendJson(res, 403, { message: 'Akses ditolak: Bukan pemilik dokumen.' });
+    }
+    const ocrData = body.ocr_data || body;
+    const result = syncOcrDataToSeekerProfile(db, user.id, ocrData);
+    return sendJson(res, 200, {
+      ok: true,
+      message: 'Profil pelamar berhasil diperbarui dari data KTP.',
+      data: result,
+    });
+  } catch (err) {
+    console.error('[handleSyncMyDocumentProfile] Error:', err);
+    return sendJson(res, err.status || 400, { message: err.message || 'Gagal menyinkronkan profil pelamar.' });
+  }
+}
+
+async function handleGetAdminDocumentVerifications(req, res) {
+  const adminCheck = verifyAdminRequest(req);
+  if (!adminCheck.ok) {
+    return sendJson(res, adminCheck.status || 401, { message: adminCheck.message });
+  }
+  try {
+    const requestUrl = new URL(req.url, 'http://localhost');
+    const filters = {
+      search: requestUrl.searchParams.get('search') || '',
+      status: requestUrl.searchParams.get('status') || '',
+      category: requestUrl.searchParams.get('category') || '',
+      page: parseInt(requestUrl.searchParams.get('page') || '1', 10),
+      limit: parseInt(requestUrl.searchParams.get('limit') || '20', 10),
+    };
+    const db = getLocalDb();
+    const result = getAdminVerificationQueue(db, filters);
+    return sendJson(res, 200, { ok: true, data: result });
+  } catch (err) {
+    console.error('[handleGetAdminDocumentVerifications] Error:', err);
+    return sendJson(res, err.status || 500, { message: err.message || 'Gagal memuat antrean verifikasi dokumen.' });
+  }
+}
+
+async function handleGetAdminDocumentDetail(req, res, documentId) {
+  const adminCheck = verifyAdminRequest(req);
+  if (!adminCheck.ok) {
+    return sendJson(res, adminCheck.status || 401, { message: adminCheck.message });
+  }
+  try {
+    const db = getLocalDb();
+    const data = getAdminDocumentDetail(db, documentId);
+    return sendJson(res, 200, { ok: true, data });
+  } catch (err) {
+    return sendJson(res, err.status || 500, { message: err.message || 'Gagal memuat rincian verifikasi dokumen.' });
+  }
+}
+
+async function handleGetAdminDocumentContent(req, res, documentId) {
+  const adminCheck = verifyAdminRequest(req);
+  if (!adminCheck.ok) {
+    return sendJson(res, adminCheck.status || 401, { message: adminCheck.message });
+  }
+  try {
+    const db = getLocalDb();
+    const fileInfo = getAuthorizedDocumentFile(db, documentId, { id: adminCheck.callerId }, true);
+    if (!res.headersSent) {
+      res.statusCode = 200;
+      res.setHeader('Content-Type', fileInfo.mimeType);
+      res.setHeader('Content-Disposition', `inline; filename="${fileInfo.originalFilename}"`);
+      res.setHeader('Content-Length', fileInfo.fileSize);
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      res.setHeader('Cache-Control', 'private, no-cache, no-store, must-revalidate');
+    }
+    const stream = fs.createReadStream(fileInfo.filePath);
+    stream.on('error', (streamErr) => {
+      console.error('[handleGetAdminDocumentContent] Stream error:', streamErr);
+      if (!res.headersSent) sendJson(res, 500, { message: 'Gagal membaca berkas dokumen.' });
+    });
+    return stream.pipe(res);
+  } catch (err) {
+    return sendJson(res, err.status || 500, { message: err.message || 'Gagal memuat berkas dokumen admin.' });
+  }
+}
+
+async function handleAdminApproveDocument(req, res, documentId) {
+  const adminCheck = verifyAdminRequest(req);
+  if (!adminCheck.ok) {
+    return sendJson(res, adminCheck.status || 401, { message: adminCheck.message });
+  }
+  try {
+    const body = await parseJsonBody(req);
+    const db = getLocalDb();
+    const result = adminApproveDocument(db, adminCheck.callerId, documentId, body);
+    return sendJson(res, 200, {
+      ok: true,
+      message: 'Dokumen berhasil disetujui resmi.',
+      data: result,
+    });
+  } catch (err) {
+    console.error('[handleAdminApproveDocument] Error:', err);
+    return sendJson(res, err.status || 400, { message: err.message || 'Gagal menyetujui dokumen.' });
+  }
+}
+
+async function handleAdminRequestCorrection(req, res, documentId) {
+  const adminCheck = verifyAdminRequest(req);
+  if (!adminCheck.ok) {
+    return sendJson(res, adminCheck.status || 401, { message: adminCheck.message });
+  }
+  try {
+    const body = await parseJsonBody(req);
+    const db = getLocalDb();
+    const result = adminRequestCorrection(db, adminCheck.callerId, documentId, body);
+    return sendJson(res, 200, {
+      ok: true,
+      message: 'Permintaan perbaikan berhasil dikirim ke pelamar.',
+      data: result,
+    });
+  } catch (err) {
+    console.error('[handleAdminRequestCorrection] Error:', err);
+    return sendJson(res, err.status || 400, { message: err.message || 'Gagal mengirim permintaan perbaikan dokumen.' });
+  }
+}
+
+async function handleAdminDocumentOcr(req, res, documentId) {
+  const adminCheck = verifyAdminRequest(req);
+  if (!adminCheck.ok) {
+    return sendJson(res, adminCheck.status || 401, { message: adminCheck.message });
+  }
+  try {
+    const db = getLocalDb();
+    const result = await extractDocumentOcrWithAi(db, adminCheck.callerId, documentId);
+    return sendJson(res, 200, {
+      ok: true,
+      message: 'Ekstraksi data AI OCR berhasil.',
+      data: result,
+    });
+  } catch (err) {
+    console.error('[handleAdminDocumentOcr] Error:', err);
+    return sendJson(res, err.status || 500, { message: err.message || 'Gagal mengekstraksi data dokumen via AI OCR.' });
+  }
+}
+
+async function handleAdminSyncDocumentProfile(req, res, documentId) {
+  const adminCheck = verifyAdminRequest(req);
+  if (!adminCheck.ok) {
+    return sendJson(res, adminCheck.status || 401, { message: adminCheck.message });
+  }
+  try {
+    const body = await parseJsonBody(req);
+    const db = getLocalDb();
+    const doc = db.prepare('SELECT id, applicant_user_id FROM applicant_documents WHERE id = ? AND deleted_at IS NULL').get(documentId);
+    if (!doc) {
+      return sendJson(res, 404, { message: 'Dokumen tidak ditemukan.' });
+    }
+    const ocrData = body.ocr_data || body;
+    const result = syncOcrDataToSeekerProfile(db, doc.applicant_user_id, ocrData);
+    return sendJson(res, 200, {
+      ok: true,
+      message: 'Profil pelamar berhasil disinkronkan dari data KTP oleh admin.',
+      data: result,
+    });
+  } catch (err) {
+    console.error('[handleAdminSyncDocumentProfile] Error:', err);
+    return sendJson(res, err.status || 400, { message: err.message || 'Gagal menyinkronkan profil pelamar.' });
+  }
+}
 
 
 
@@ -979,6 +1304,26 @@ function enrichRowsRelations(table, rows) {
       profileMap = new Map(profiles.map((p) => [p.id, p]));
     }
 
+    const candidateUserIds = [...new Set(
+      rows.map((r) => r?.user_id).concat(Array.from(profileMap.values()).map((p) => p?.user_id)).filter(Boolean)
+    )];
+    let verifiedUserSet = new Set();
+    if (candidateUserIds.length > 0) {
+      try {
+        const uPlaceholders = candidateUserIds.map(() => '?').join(', ');
+        const verifiedDocs = queryAll(`
+          SELECT applicant_user_id, count(DISTINCT document_type) as approved_count
+          FROM applicant_documents
+          WHERE applicant_user_id IN (${uPlaceholders})
+            AND verification_status = 'approved'
+            AND deleted_at IS NULL
+          GROUP BY applicant_user_id
+          HAVING approved_count >= 1
+        `, candidateUserIds);
+        verifiedUserSet = new Set(verifiedDocs.map((d) => d.applicant_user_id));
+      } catch {}
+    }
+
     for (const row of rows) {
       if (!row) continue;
       row.seeker_profiles = row.seeker_id ? profileMap.get(row.seeker_id) || null : null;
@@ -992,6 +1337,14 @@ function enrichRowsRelations(table, rows) {
         } catch {
           row.skills = [];
         }
+      }
+      const isUserVerified = (row.user_id && verifiedUserSet.has(row.user_id)) ||
+        (row.seeker_profiles?.user_id && verifiedUserSet.has(row.seeker_profiles.user_id));
+      row.is_verified = Boolean(isUserVerified || row.is_verified || row.badge === 'TERVERIFIKASI' || row.badge === 'TOP TALENT');
+      row.verification_status = row.is_verified ? 'fully_verified' : 'unverified';
+      if (row.seeker_profiles) {
+        row.seeker_profiles.is_verified = row.is_verified;
+        row.seeker_profiles.verification_status = row.verification_status;
       }
     }
     return rows;
@@ -3482,6 +3835,12 @@ function handleStaticUploads(req, res) {
     '.pdf': 'application/pdf',
     '.docx': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
     '.doc': 'application/msword',
+    '.mp3': 'audio/mpeg',
+    '.wav': 'audio/wav',
+    '.ogg': 'audio/ogg',
+    '.webm': 'video/webm',
+    '.mp4': 'video/mp4',
+    '.m4a': 'audio/mp4',
   };
 
   const contentType = contentTypes[ext] || 'application/octet-stream';
@@ -3492,9 +3851,14 @@ function handleStaticUploads(req, res) {
   res.statusCode = 200;
   res.setHeader('Content-Type', contentType);
   res.setHeader('Content-Length', stat.size);
+  res.setHeader('Accept-Ranges', 'bytes');
   res.setHeader('Cache-Control', isPoster ? 'no-cache, no-store, must-revalidate' : 'public, max-age=86400, stale-while-revalidate=604800');
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('Content-Disposition', 'inline');
+
+  if (req.method === 'HEAD') {
+    return res.end();
+  }
 
   const stream = fs.createReadStream(safePath);
   stream.on('error', (err) => {
@@ -3918,6 +4282,127 @@ async function handleListInterviewHistory(req, res) {
   });
 }
 
+async function handleInterviewVoiceTts(req, res) {
+  if (req.method !== 'POST') return sendJson(res, 405, { error: 'Method not allowed' });
+  const body = await parseJsonBody(req);
+  const { text, voice, persona = 'female' } = body || {};
+  if (!text) return sendJson(res, 400, { error: 'Teks wajib diisi untuk sintesis suara' });
+
+  try {
+    const result = await synthesizeSpeechAudio({ text, voice, persona });
+    return sendJson(res, 200, result);
+  } catch (err) {
+    return sendJson(res, 500, { error: err.message || 'Gagal mensintesis audio' });
+  }
+}
+
+async function handleInterviewVoiceStt(req, res) {
+  if (req.method !== 'POST') return sendJson(res, 405, { error: 'Method not allowed' });
+  const body = await parseJsonBody(req);
+  const { audio_base64, mime_type = 'audio/webm' } = body || {};
+  if (!audio_base64) return sendJson(res, 400, { error: 'audio_base64 wajib diisi' });
+
+  try {
+    const cleanB64 = audio_base64.replace(/^data:[^;]+;base64,/, '');
+    const buffer = Buffer.from(cleanB64, 'base64');
+    const result = await transcribeAudioBuffer(buffer, mime_type);
+    return sendJson(res, 200, result);
+  } catch (err) {
+    return sendJson(res, 500, { error: err.message || 'Gagal mentranskripsi audio' });
+  }
+}
+
+async function handleInterviewRtcOffer(req, res) {
+  if (req.method !== 'POST') return sendJson(res, 405, { error: 'Method not allowed' });
+  const body = await parseJsonBody(req);
+  const { session_id, sdp } = body || {};
+  const result = await handleRtcSignalingOffer({ sessionId: session_id, sdpOffer: sdp });
+  return sendJson(res, 200, result);
+}
+
+async function handleInterviewRtcCandidate(req, res) {
+  if (req.method !== 'POST') return sendJson(res, 405, { error: 'Method not allowed' });
+  const body = await parseJsonBody(req);
+  const { session_id, candidate } = body || {};
+  const result = handleRtcSignalingCandidate({ sessionId: session_id, candidate });
+  return sendJson(res, 200, result);
+}
+
+async function handleInterviewInterruptHandler(req, res) {
+  if (req.method !== 'POST') return sendJson(res, 405, { error: 'Method not allowed' });
+  const body = await parseJsonBody(req);
+  const { session_id } = body || {};
+  const result = handleInterviewInterrupt({ sessionId: session_id });
+  return sendJson(res, 200, result);
+}
+
+async function handleInterviewAiRespondTurn(req, res) {
+  if (req.method !== 'POST') return sendJson(res, 405, { error: 'Method not allowed' });
+  const body = await parseJsonBody(req);
+  const { session_id, candidate_answer, question_index = 0, persona = 'female' } = body || {};
+
+  if (!session_id || !candidate_answer) {
+    return sendJson(res, 400, { error: 'session_id dan candidate_answer wajib diisi' });
+  }
+
+  const session = queryOne(`SELECT * FROM interview_sessions WHERE id = ?`, [session_id]);
+  if (!session) return sendJson(res, 404, { error: 'Sesi wawancara tidak ditemukan' });
+
+  let questions = [];
+  try { questions = JSON.parse(session.questions_json || '[]'); } catch {}
+
+  // Record candidate answer transcript
+  const answerId = crypto.randomUUID();
+  execute(
+    `INSERT INTO interview_transcripts (id, session_id, speaker, message, question_index)
+     VALUES (?, ?, 'candidate', ?, ?)`,
+    [answerId, session_id, candidate_answer.trim(), question_index]
+  );
+
+  const transcripts = queryAll(
+    `SELECT * FROM interview_transcripts WHERE session_id = ? ORDER BY created_at ASC`,
+    [session.id]
+  );
+
+  // Generate conversational AI response + transition to next question + pre-warm voice
+  const turnResult = await generateAiTurnResponse({
+    roleTitle: session.role_title,
+    companyName: session.company_name,
+    candidateName: session.candidate_name,
+    questions,
+    currentQuestionIdx: question_index,
+    candidateAnswer: candidate_answer.trim(),
+    transcripts,
+    persona,
+  });
+
+  // Record AI response transcript
+  const aiMessageId = crypto.randomUUID();
+  execute(
+    `INSERT INTO interview_transcripts (id, session_id, speaker, message, question_index)
+     VALUES (?, ?, 'ai', ?, ?)`,
+    [aiMessageId, session_id, turnResult.ai_response_text, turnResult.next_question_idx]
+  );
+
+  // Update session progress
+  if (turnResult.is_finished) {
+    execute(
+      `UPDATE interview_sessions SET current_question_idx = ?, status = 'completed' WHERE id = ?`,
+      [questions.length - 1, session_id]
+    );
+  } else {
+    execute(
+      `UPDATE interview_sessions SET current_question_idx = ? WHERE id = ?`,
+      [turnResult.next_question_idx, session_id]
+    );
+  }
+
+  return sendJson(res, 200, {
+    success: true,
+    ...turnResult,
+  });
+}
+
 export function createLocalDbMiddleware(env = {}) {
   activeMiddlewareEnv = env || {};
   if (env.VITE_USE_LOCAL_DB) process.env.VITE_USE_LOCAL_DB = env.VITE_USE_LOCAL_DB;
@@ -3950,7 +4435,7 @@ export function createLocalDbMiddleware(env = {}) {
     }
 
     // Static Uploads & Storage Endpoints
-    if (path.startsWith('/uploads/') && req.method === 'GET') {
+    if (path.startsWith('/uploads/') && (req.method === 'GET' || req.method === 'HEAD')) {
       return handleStaticUploads(req, res);
     }
     if (path === '/api/storage/upload' && req.method === 'POST') {
@@ -3963,12 +4448,101 @@ export function createLocalDbMiddleware(env = {}) {
       return handleStorageDelete(req, res);
     }
 
-    // AI Live Video/Voice Interview Endpoints
-    if (path === '/api/local/interview/create-session') return handleCreateInterviewSession(req, res);
-    if (path === '/api/local/interview/session') return handleGetInterviewSession(req, res);
-    if (path === '/api/local/interview/record-turn') return handleRecordInterviewTurn(req, res);
-    if (path === '/api/local/interview/evaluate') return handleEvaluateInterview(req, res);
-    if (path === '/api/local/interview/history') return handleListInterviewHistory(req, res);
+    // -------------------------------------------------------------------------
+    // Applicant Document Verification Endpoints
+    // -------------------------------------------------------------------------
+    if (path === '/api/me/documents' || path === '/api/local/me/documents') {
+      if (req.method === 'GET') return handleGetMyDocuments(req, res);
+      if (req.method === 'POST') return handleUploadMyDocument(req, res);
+    }
+    const myDocMatch = path.match(/^\/api\/(?:local\/)?me\/documents\/([^/]+)(?:\/(content|ocr|sync-profile))?$/);
+    if (myDocMatch) {
+      const docId = myDocMatch[1];
+      const action = myDocMatch[2];
+      if (action === 'content' && (req.method === 'GET' || req.method === 'HEAD')) {
+        return handleGetMyDocumentContent(req, res, docId);
+      }
+      if (action === 'ocr' && req.method === 'POST') {
+        return handleMyDocumentOcr(req, res, docId);
+      }
+      if (action === 'sync-profile' && req.method === 'POST') {
+        return handleSyncMyDocumentProfile(req, res, docId);
+      }
+      if (!action && req.method === 'GET') {
+        return handleGetMyDocumentDetail(req, res, docId);
+      }
+      if (!action && req.method === 'DELETE') {
+        return handleDeleteMyDocument(req, res, docId);
+      }
+    }
+
+    // -------------------------------------------------------------------------
+    // Administrator Document Verification Endpoints
+    // -------------------------------------------------------------------------
+    if (path === '/api/admin/document-verifications' || path === '/api/local/admin/document-verifications') {
+      if (req.method === 'GET') return handleGetAdminDocumentVerifications(req, res);
+    }
+    const adminDocMatch = path.match(/^\/api\/(?:local\/)?admin\/document-verifications\/([^/]+)(?:\/(content|approve|request-correction|history|ocr|sync-profile))?$/);
+    if (adminDocMatch) {
+      const docId = adminDocMatch[1];
+      const action = adminDocMatch[2];
+      if (action === 'content' && (req.method === 'GET' || req.method === 'HEAD')) {
+        return handleGetAdminDocumentContent(req, res, docId);
+      }
+      if (action === 'ocr' && req.method === 'POST') {
+        return handleAdminDocumentOcr(req, res, docId);
+      }
+      if (action === 'sync-profile' && req.method === 'POST') {
+        return handleAdminSyncDocumentProfile(req, res, docId);
+      }
+      if (action === 'approve' && req.method === 'POST') {
+        return handleAdminApproveDocument(req, res, docId);
+      }
+      if (action === 'request-correction' && req.method === 'POST') {
+        return handleAdminRequestCorrection(req, res, docId);
+      }
+      if (action === 'history' && req.method === 'GET') {
+        return handleGetAdminDocumentDetail(req, res, docId);
+      }
+      if (!action && req.method === 'GET') {
+        return handleGetAdminDocumentDetail(req, res, docId);
+      }
+    }
+
+    // AI Live Video/Voice Interview Endpoints (Supports both /api/local/interview and /api/interview)
+    if (path === '/api/local/interview/create-session' || path === '/api/interview/session/create' || path === '/api/interview/create-session') {
+      return handleCreateInterviewSession(req, res);
+    }
+    if (path === '/api/local/interview/session' || path === '/api/interview/session') {
+      return handleGetInterviewSession(req, res);
+    }
+    if (path === '/api/local/interview/record-turn' || path === '/api/interview/record-turn') {
+      return handleRecordInterviewTurn(req, res);
+    }
+    if (path === '/api/local/interview/turn/ai-respond' || path === '/api/interview/turn/ai-respond') {
+      return handleInterviewAiRespondTurn(req, res);
+    }
+    if (path === '/api/local/interview/voice/tts' || path === '/api/interview/voice/tts') {
+      return handleInterviewVoiceTts(req, res);
+    }
+    if (path === '/api/local/interview/voice/stt' || path === '/api/interview/voice/stt') {
+      return handleInterviewVoiceStt(req, res);
+    }
+    if (path === '/api/local/interview/rtc/offer' || path === '/api/interview/rtc/offer') {
+      return handleInterviewRtcOffer(req, res);
+    }
+    if (path === '/api/local/interview/rtc/candidate' || path === '/api/interview/rtc/candidate') {
+      return handleInterviewRtcCandidate(req, res);
+    }
+    if (path === '/api/local/interview/interrupt' || path === '/api/interview/interrupt') {
+      return handleInterviewInterruptHandler(req, res);
+    }
+    if (path === '/api/local/interview/evaluate' || path === '/api/interview/evaluate') {
+      return handleEvaluateInterview(req, res);
+    }
+    if (path === '/api/local/interview/history' || path === '/api/interview/history') {
+      return handleListInterviewHistory(req, res);
+    }
 
     // System Settings & Customization (Theme, Assets, Audio, Video)
     if (path === '/api/system/settings') {
@@ -4524,6 +5098,16 @@ async function handleAdminPublishSmartJob(req, res) {
       return sendJson(res, 400, { message: 'Poster lowongan wajib disertakan sebelum dipublikasikan.' });
     }
 
+    const cleanCompName = String(company_name).trim();
+    const slug = cleanCompName.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || `comp-${Date.now()}`;
+    const COMPANIES_DEST_DIR = path.resolve('public/uploads/companies');
+    if (!fs.existsSync(COMPANIES_DEST_DIR)) {
+      fs.mkdirSync(COMPANIES_DEST_DIR, { recursive: true });
+    }
+    const logoFileName = `${slug}.png`;
+    const destLogoPath = path.join(COMPANIES_DEST_DIR, logoFileName);
+    let extractedLogoUrl = null;
+
     let finalPosterUrl = poster_url || '';
     if (finalPosterUrl.startsWith('data:image/') || (finalPosterUrl.length > 500 && !finalPosterUrl.startsWith('/uploads/'))) {
       try {
@@ -4538,16 +5122,22 @@ async function handleAdminPublishSmartJob(req, res) {
         const destPath = path.join(POSTERS_DEST_DIR, filename);
         fs.writeFileSync(destPath, imgBuf);
 
-        // Run precision contact censor
+        // Run precision contact & QR code censor and extract company logo
         try {
           const boxes = body.contact_boxes;
           const boxesArg = Array.isArray(boxes) && boxes.length > 0 ? JSON.stringify(boxes).replace(/"/g, '\\"') : '';
-          const cmd = boxesArg
-            ? `python scripts/censor_single_poster.py "${destPath}" --boxes "${boxesArg}"`
-            : `python scripts/censor_single_poster.py "${destPath}"`;
+          let cmd = `python scripts/censor_single_poster.py "${destPath}" --save-logo "${destLogoPath}"`;
+          if (boxesArg) cmd += ` --boxes "${boxesArg}"`;
+          if (Array.isArray(body.logo_box) && body.logo_box.length === 4) {
+            const logoBoxArg = JSON.stringify(body.logo_box).replace(/"/g, '\\"');
+            cmd += ` --logo-box "${logoBoxArg}"`;
+          }
           execSync(cmd, { stdio: 'ignore' });
+          if (fs.existsSync(destLogoPath)) {
+            extractedLogoUrl = `/uploads/companies/${logoFileName}`;
+          }
         } catch (errCensor) {
-          console.warn('[handleAdminPublishSmartJob] Warning saat censor poster:', errCensor.message);
+          console.warn('[handleAdminPublishSmartJob] Warning saat censor poster & crop logo:', errCensor.message);
         }
 
         finalPosterUrl = `/uploads/posters/${filename}`;
@@ -4556,8 +5146,7 @@ async function handleAdminPublishSmartJob(req, res) {
       }
     }
 
-    const cleanCompName = String(company_name).trim();
-    let company = queryOne('SELECT id, name FROM companies WHERE LOWER(name) = LOWER(?)', [cleanCompName]);
+    let company = queryOne('SELECT id, name, logo_url FROM companies WHERE LOWER(name) = LOWER(?)', [cleanCompName]);
 
     const now = new Date().toISOString();
 
@@ -4597,8 +5186,8 @@ async function handleAdminPublishSmartJob(req, res) {
 
       const companyId = crypto.randomUUID();
       execute(
-        `INSERT INTO companies (id, user_id, name, industry, city, description, website, verified, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?)`,
+        `INSERT INTO companies (id, user_id, name, industry, city, description, website, logo_url, verified, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)`,
         [
           companyId,
           companyUserId,
@@ -4607,11 +5196,16 @@ async function handleAdminPublishSmartJob(req, res) {
           location_city || 'Bandung / Cimahi',
           `Perusahaan mitra LOXER: ${cleanCompName}`,
           safeAppUrl || '',
+          extractedLogoUrl || '',
           now,
           now,
         ]
       );
-      company = { id: companyId, name: cleanCompName };
+      company = { id: companyId, name: cleanCompName, logo_url: extractedLogoUrl || '' };
+    } else if (extractedLogoUrl) {
+      // Global logic: Authentic logo extracted from poster always updates company profile photo
+      execute('UPDATE companies SET logo_url = ?, updated_at = ? WHERE id = ?', [extractedLogoUrl, now, company.id]);
+      company.logo_url = extractedLogoUrl;
     }
 
     const jobId = crypto.randomUUID();

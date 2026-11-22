@@ -87,8 +87,9 @@ import { AdminTalentCatalogSection, SmartAddCvSection, useTalentCatalog } from '
 import AdminRbacMatrix from './AdminRbacMatrix';
 import RealtimeTrafficTracker from '../../components/admin/RealtimeTrafficTracker';
 import { navigateTo } from '../../lib/navigation';
+import AdminDocumentVerification from './AdminDocumentVerification';
 
-type AdminTab = 'overview' | 'user-data' | 'devices' | 'users' | 'jobs' | 'applications' | 'companies' | 'logs' | 'integrations';
+type AdminTab = 'overview' | 'user-data' | 'devices' | 'users' | 'jobs' | 'applications' | 'documents' | 'companies' | 'logs' | 'integrations';
 type ToastType = 'success' | 'error' | 'info';
 
 interface AdminDashboardProps {
@@ -278,6 +279,7 @@ export default function AdminDashboard({ tab = 'overview', subTab }: AdminDashbo
       { key: 'overview', label: 'Dashboard Admin', description: 'Pantau statistik dan kesehatan platform', href: '/admin/dashboard', icon: Home },
       { key: 'users', label: 'Manajemen Users', description: 'Kelola akun, role, device intelligence & akses', href: '/admin/users', icon: Users },
       { key: 'applications', label: 'Pelamar', description: 'Monitor semua kandidat lintas perusahaan', href: '/admin/applications', icon: ListChecks },
+      { key: 'documents', label: 'Verifikasi Dokumen', description: 'Audit berkas KTP, Ijazah, CV & paklaring pelamar', href: '/admin/documents', icon: ShieldCheck },
       { key: 'companies', label: 'Perusahaan', description: 'Verifikasi profil dan aktivitas bisnis', href: '/admin/companies', icon: Building2 },
       { key: 'integrations', label: 'Integrasi API', description: 'Atur sumber lowongan dan status koneksi', href: '/admin/integrations', icon: Link2 },
       ...(effectiveRole === 'superadmin' ? [
@@ -353,7 +355,9 @@ export default function AdminDashboard({ tab = 'overview', subTab }: AdminDashbo
           ? 'Manajemen Jobs'
           : activeTab === 'applications'
             ? 'Manajemen Lamaran'
-            : activeTab === 'companies'
+            : activeTab === 'documents'
+              ? 'Verifikasi Dokumen Pelamar'
+              : activeTab === 'companies'
               ? 'Manajemen Perusahaan'
               : activeTab === 'integrations'
                 ? 'Integrasi API'
@@ -548,6 +552,7 @@ export default function AdminDashboard({ tab = 'overview', subTab }: AdminDashbo
             {activeTab === 'companies' && (
               <AdminCompanies adminId={user.id} adminEmail={adminEmail} isSuperAdmin={isSuperAdmin} onToast={showToast} />
             )}
+            {activeTab === 'documents' && <AdminDocumentVerification />}
             {activeTab === 'integrations' && <AdminIntegrations onToast={showToast} />}
             {activeTab === 'logs' && <AdminAuditLogs />}
           </main>
@@ -2753,7 +2758,7 @@ function SmartAddJobSection({
         contact_phone: job.contact_phone || '',
         ai_notes: job.ai_notes || '',
         confidence_score: job.confidence_score || 95,
-        contact_boxes: (job as any).contact_boxes || [],
+        contact_boxes: Array.isArray((job as Record<string, unknown>).contact_boxes) ? ((job as Record<string, unknown>).contact_boxes as number[][]) : [],
       });
 
       setHasExtracted(true);

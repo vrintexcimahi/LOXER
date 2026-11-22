@@ -517,5 +517,65 @@ CREATE TABLE IF NOT EXISTS partner_applications (
 CREATE INDEX IF NOT EXISTS partner_apps_status ON partner_applications(status, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_partner_apps_slug ON partner_applications(suggested_slug);
 
+-- 30. Applicant Documents Table (Private Storage on VPS)
+CREATE TABLE IF NOT EXISTS applicant_documents (
+  id TEXT PRIMARY KEY,
+  applicant_user_id TEXT NOT NULL,
+  document_type TEXT NOT NULL,
+  original_filename TEXT NOT NULL,
+  storage_key TEXT NOT NULL UNIQUE,
+  mime_type TEXT NOT NULL,
+  file_size INTEGER NOT NULL,
+  checksum TEXT NOT NULL,
+  version_number INTEGER NOT NULL DEFAULT 1,
+  verification_status TEXT NOT NULL DEFAULT 'pending' CHECK(verification_status IN ('pending', 'under_review', 'approved', 'rejected')),
+  uploaded_at TEXT NOT NULL DEFAULT (datetime('now')),
+  reviewed_at TEXT,
+  reviewed_by TEXT,
+  rejection_reason TEXT,
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+  deleted_at TEXT,
+  FOREIGN KEY (applicant_user_id) REFERENCES users(id) ON DELETE CASCADE,
+  FOREIGN KEY (reviewed_by) REFERENCES users(id) ON DELETE SET NULL
+);
+CREATE INDEX IF NOT EXISTS idx_app_docs_user ON applicant_documents(applicant_user_id);
+CREATE INDEX IF NOT EXISTS idx_app_docs_status ON applicant_documents(verification_status);
+CREATE INDEX IF NOT EXISTS idx_app_docs_type ON applicant_documents(document_type);
+CREATE INDEX IF NOT EXISTS idx_app_docs_uploaded ON applicant_documents(uploaded_at);
+
+-- 31. Document Verification History Table
+CREATE TABLE IF NOT EXISTS document_verification_history (
+  id TEXT PRIMARY KEY,
+  applicant_document_id TEXT NOT NULL,
+  document_version_number INTEGER NOT NULL DEFAULT 1,
+  previous_status TEXT,
+  new_status TEXT NOT NULL,
+  action TEXT NOT NULL,
+  reason TEXT,
+  actor_user_id TEXT NOT NULL,
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  FOREIGN KEY (applicant_document_id) REFERENCES applicant_documents(id) ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS idx_doc_hist_doc ON document_verification_history(applicant_document_id);
+
+-- 32. Document Requirements Configuration
+CREATE TABLE IF NOT EXISTS document_requirements (
+  id TEXT PRIMARY KEY,
+  job_id TEXT,
+  document_type TEXT NOT NULL,
+  title TEXT NOT NULL,
+  description TEXT,
+  is_required INTEGER NOT NULL DEFAULT 0,
+  is_active INTEGER NOT NULL DEFAULT 1,
+  allowed_file_types TEXT NOT NULL DEFAULT 'pdf,jpg,jpeg,png',
+  maximum_file_size INTEGER NOT NULL DEFAULT 5242880,
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX IF NOT EXISTS idx_doc_req_type ON document_requirements(document_type);
+CREATE INDEX IF NOT EXISTS idx_doc_req_job ON document_requirements(job_id);
+
+
 
 

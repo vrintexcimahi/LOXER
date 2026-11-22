@@ -436,6 +436,8 @@ VITE_SUPABASE_ANON_KEY=...`}
         '/admin/user-data': <AdminDashboard tab="users" subTab="intelligence" />,
         '/admin/devices': <AdminDashboard tab="users" subTab="devices" />,
         '/admin/applications': <AdminDashboard tab="applications" />,
+        '/admin/documents': <AdminDashboard tab="documents" />,
+        '/admin/document-verifications': <AdminDashboard tab="documents" />,
         '/admin/traffic': <AdminDashboard tab="applications" subTab="traffic" />,
         '/admin/live': <AdminDashboard tab="applications" subTab="traffic" />,
         '/admin/companies': <AdminDashboard tab="companies" />,

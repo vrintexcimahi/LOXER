@@ -64,8 +64,9 @@ Tugas Anda:
    - "IKLAN_LOKER": Perusahaan, toko, pemilik usaha, atau perorangan yang membuka dan merekrut lowongan pekerjaan.
    - "SPAM": Postingan pinjaman online (pinjol), judi online, investasi bodong, hoax, atau konten di luar konteks loker/kerja.
 3. Mengekstrak data sedetail mungkin. Jika teks pada gambar CV mencantumkan nama, nomor HP/WA, domisili, sekolah/ijazah, pengalaman, atau keahlian, WAJIB dimasukkan ke properti "candidate".
-4. Deteksi "contact_boxes": Array koordinat [ [ymin, xmin, ymax, xmax], ... ] skala 0-1000 dari SELURUH TEKS NILAI KONTAK (nomor HP, WA, email, link pendaftaran eksternal, akun media sosial). ATURAN KETAT: Hanya bungkus teks nilai kontak (JANGAN menyertakan label seperti Email:, No HP:, Link:, dll).
-5. Menghasilkan output HANYA berupa JSON murni tanpa markdown, tanpa backtick ```, sesuai skema berikut:
+4. Deteksi "contact_boxes": Array koordinat [ [ymin, xmin, ymax, xmax], ... ] skala 0-1000 dari SELURUH TEKS NILAI KONTAK (nomor HP, WA, email, link pendaftaran eksternal, akun media sosial) DAN KOTAK MATRIKS QR CODE / BARCODE pendaftaran. ATURAN KETAT: Hanya bungkus teks nilai kontak (JANGAN menyertakan label seperti Email:, No HP:, Link:, dll). Untuk QR Code / Barcode, bungkus kotak barcode secara utuh.
+5. Deteksi "logo_box": Koordinat [ymin, xmin, ymax, xmax] skala 0-1000 dari LOGO / BRANDMARK resmi perusahaan pada poster (biasanya di sudut atas atau header). Jika tidak ada logo, isi null.
+6. Menghasilkan output HANYA berupa JSON murni tanpa markdown, tanpa tanda backtick, sesuai skema berikut:
 
 {
   "category": "PELAMAR_KERJA" | "IKLAN_LOKER" | "SPAM",
@@ -88,7 +89,8 @@ Tugas Anda:
     "location_city": "Kota penempatan kerja",
     "requirements": "Kualifikasi dan syarat",
     "job_type": "full-time" | "part-time" | "freelance" | "harian",
-    "contact_boxes": [[628, 339, 647, 661]]
+    "contact_boxes": [[628, 339, 647, 661]],
+    "logo_box": [14, 73, 114, 198]
   },
   "ai_summary": "Ringkasan analisis AI mengenai isi postingan"
 }`;
@@ -223,6 +225,7 @@ Tugas Anda:
           requirements: parsed.job_posting?.requirements || '',
           job_type: parsed.job_posting?.job_type || 'full-time',
           contact_boxes: Array.isArray(parsed.job_posting?.contact_boxes) ? parsed.job_posting.contact_boxes : [],
+          logo_box: Array.isArray(parsed.job_posting?.logo_box) && parsed.job_posting.logo_box.length === 4 ? parsed.job_posting.logo_box : null,
         },
         ai_summary: parsed.ai_summary || 'Ekstraksi otomatis oleh AI Vision Loxer',
         raw_ai_response: rawContent,

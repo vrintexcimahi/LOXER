@@ -25,6 +25,7 @@ import {
   Camera,
   RotateCcw,
   AlertTriangle,
+  BadgeCheck,
 } from 'lucide-react';
 import { TalentMarketplacePost } from '../../lib/types';
 import { supabase } from '../../lib/supabase';
@@ -300,7 +301,15 @@ export function AdminTalentDetailModal({
                   </span>
                 )}
               </div>
-              <h2 className="mt-1 text-lg font-bold text-white uppercase tracking-wide">{fullName}</h2>
+              <div className="flex items-center gap-2 mt-1">
+                <h2 className="text-lg font-bold text-white uppercase tracking-wide">{fullName}</h2>
+                {Boolean(talent.is_verified || talent.verification_status === 'fully_verified' || talent.seeker_profiles?.is_verified) && (
+                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-sky-500/20 text-sky-300 border border-sky-400/40" title="Pelamar Terverifikasi Dokumen Resmi">
+                    <BadgeCheck className="w-3.5 h-3.5 text-sky-400" />
+                    Terverifikasi
+                  </span>
+                )}
+              </div>
               <p className="text-xs text-cyan-400 font-medium">{talent.headline}</p>
               <div className="flex flex-wrap items-center gap-3 mt-1.5 text-xs text-slate-400">
                 <span className="flex items-center gap-1">
@@ -1136,9 +1145,16 @@ export function AdminTalentCatalogSection({
                 {/* Card Content */}
                 <div className="p-3 sm:p-4 space-y-2 sm:space-y-2.5 flex-1 flex flex-col justify-between">
                   <div>
-                    <h3 className="text-xs sm:text-sm font-black uppercase tracking-tight sm:tracking-wide text-slate-900 dark:text-white group-hover:text-cyan-600 dark:group-hover:text-cyan-300 transition truncate">
-                      {fullName}
-                    </h3>
+                    <div className="flex items-center gap-1.5">
+                      <h3 className="text-xs sm:text-sm font-black uppercase tracking-tight sm:tracking-wide text-slate-900 dark:text-white group-hover:text-cyan-600 dark:group-hover:text-cyan-300 transition truncate">
+                        {fullName}
+                      </h3>
+                      {Boolean(talent.is_verified || talent.verification_status === 'fully_verified' || talent.seeker_profiles?.is_verified) && (
+                        <span className="shrink-0 text-sky-500" title="Pelamar Terverifikasi Dokumen Resmi">
+                          <BadgeCheck className="w-3.5 h-3.5 fill-sky-500/20 text-sky-400" />
+                        </span>
+                      )}
+                    </div>
                     <p className="text-[10px] sm:text-xs text-slate-600 dark:text-slate-300 line-clamp-1 mt-0.5 font-medium">{talent.headline}</p>
 
                     {/* Salary */}
