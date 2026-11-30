@@ -56,7 +56,9 @@ export default async function handler(req, res) {
       try {
         const fs = await import('node:fs');
         const path = await import('node:path');
-        const { execSync } = await import('node:child_process');
+        const { execFile } = await import('node:child_process');
+        const { promisify } = await import('node:util');
+        const execFileAsync = promisify(execFile);
         const POSTERS_DEST_DIR = path.resolve('public/uploads/posters');
         if (!fs.existsSync(POSTERS_DEST_DIR)) {
           fs.mkdirSync(POSTERS_DEST_DIR, { recursive: true });
@@ -68,13 +70,14 @@ export default async function handler(req, res) {
         fs.writeFileSync(destPath, imgBuf);
 
         try {
-          const boxes = body.contact_boxes;
-          const boxesArg = Array.isArray(boxes) && boxes.length > 0 ? JSON.stringify(boxes).replace(/"/g, '\\"') : '';
-          const cmd = boxesArg
-            ? `python scripts/censor_single_poster.py "${destPath}" --boxes "${boxesArg}"`
-            : `python scripts/censor_single_poster.py "${destPath}"`;
-          execSync(cmd, { stdio: 'ignore' });
-        } catch {}
+          const pyArgs = ['scripts/censor_single_poster.py', destPath];
+          if (Array.isArray(body.contact_boxes) && body.contact_boxes.length > 0) {
+            pyArgs.push('--boxes', JSON.stringify(body.contact_boxes));
+          }
+          await execFileAsync('python', pyArgs, { timeout: 25000, windowsHide: true });
+        } catch {
+          // non-blocking
+        }
 
         finalPosterUrl = `/uploads/posters/${filename}`;
       } catch (errSave) {

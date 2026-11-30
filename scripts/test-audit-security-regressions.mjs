@@ -451,6 +451,21 @@ async function runTests() {
     console.log('OK: BUG-008 regression checks passed');
   }
 
+  // BUG-007: No shell-interpolated execSync in publish-smart-job poster censoring
+  {
+    const localApiSrc = fs.readFileSync(path.join(CWD, 'server', 'localApiHandler.js'), 'utf8');
+    const legacyPubSrc = fs.readFileSync(path.join(CWD, 'api-legacy', 'admin', 'publish-smart-job.js'), 'utf8');
+    assert.ok(
+      !localApiSrc.includes('execSync(') && !legacyPubSrc.includes('execSync('),
+      'BUG-007a: Shell-interpolated execSync must not exist in poster censoring handlers'
+    );
+    assert.ok(
+      localApiSrc.includes('execFile') && legacyPubSrc.includes('execFile'),
+      'BUG-007b: Poster censoring must use non-shell async execFile'
+    );
+    console.log('OK: BUG-007 regression checks passed');
+  }
+
   closeLocalDb();
   console.log('All security regression checks passed.');
 }

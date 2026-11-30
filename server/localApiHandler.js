@@ -5296,7 +5296,9 @@ async function handleAdminPublishSmartJob(req, res) {
     let finalPosterUrl = poster_url || '';
     if (finalPosterUrl.startsWith('data:image/') || (finalPosterUrl.length > 500 && !finalPosterUrl.startsWith('/uploads/'))) {
       try {
-        const { execSync } = await import('node:child_process');
+        const { execFile } = await import('node:child_process');
+        const { promisify } = await import('node:util');
+        const execFileAsync = promisify(execFile);
         const POSTERS_DEST_DIR = path.resolve('public/uploads/posters');
         if (!fs.existsSync(POSTERS_DEST_DIR)) {
           fs.mkdirSync(POSTERS_DEST_DIR, { recursive: true });
@@ -5307,17 +5309,20 @@ async function handleAdminPublishSmartJob(req, res) {
         const destPath = path.join(POSTERS_DEST_DIR, filename);
         fs.writeFileSync(destPath, imgBuf);
 
-        // Run precision contact & QR code censor and extract company logo
+        // Run precision contact & QR code censor and extract company logo via non-shell execFile
         try {
-          const boxes = body.contact_boxes;
-          const boxesArg = Array.isArray(boxes) && boxes.length > 0 ? JSON.stringify(boxes).replace(/"/g, '\\"') : '';
-          let cmd = `python scripts/censor_single_poster.py "${destPath}" --save-logo "${destLogoPath}"`;
-          if (boxesArg) cmd += ` --boxes "${boxesArg}"`;
-          if (Array.isArray(body.logo_box) && body.logo_box.length === 4) {
-            const logoBoxArg = JSON.stringify(body.logo_box).replace(/"/g, '\\"');
-            cmd += ` --logo-box "${logoBoxArg}"`;
+          const pyArgs = ['scripts/censor_single_poster.py', destPath, '--save-logo', destLogoPath];
+          if (Array.isArray(body.contact_boxes) && body.contact_boxes.length > 0) {
+            pyArgs.push('--boxes', JSON.stringify(body.contact_boxes));
           }
-          execSync(cmd, { stdio: 'ignore' });
+          if (
+            Array.isArray(body.logo_box) &&
+            body.logo_box.length === 4 &&
+            body.logo_box.every((n) => Number.isFinite(Number(n)))
+          ) {
+            pyArgs.push('--logo-box', JSON.stringify(body.logo_box.map(Number)));
+          }
+          await execFileAsync('python', pyArgs, { timeout: 25000, windowsHide: true });
           if (fs.existsSync(destLogoPath)) {
             extractedLogoUrl = `/uploads/companies/${logoFileName}`;
           }
