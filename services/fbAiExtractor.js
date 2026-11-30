@@ -1,9 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-
-const ROUTER_BASE_URL = process.env.VITE_9ROUTER_URL || process.env.ROUTER_BASE_URL || 'http://192.168.1.14:20128/v1';
-const ROUTER_API_KEY = process.env.VITE_9ROUTER_KEY || process.env.ROUTER_API_KEY || 'sk-8a5519a24dcaa639-lak6mu-729b8007';
-const ROUTER_MODEL = process.env.ROUTER_VISION_MODEL || 'ag/gemini-3.8-flash-high';
+import { cleanJsonOutput, call9RouterChatCompletion, getRouterConfig } from './aiClientService.js';
 
 /**
  * Detect image MIME type from Buffer magic bytes or default to image/jpeg
@@ -20,27 +17,6 @@ function detectMimeType(buffer, defaultType = 'image/jpeg') {
     return 'image/webp';
   }
   return defaultType;
-}
-
-/**
- * Clean model response text to extract raw JSON
- */
-function cleanJsonOutput(text) {
-  if (!text) return null;
-  let cleaned = text.trim();
-  // Remove markdown code fences if present
-  if (cleaned.startsWith('```json')) {
-    cleaned = cleaned.replace(/^```json\s*/i, '').replace(/\s*```$/, '');
-  } else if (cleaned.startsWith('```')) {
-    cleaned = cleaned.replace(/^```\s*/i, '').replace(/\s*```$/, '');
-  }
-  // Try to find the outermost JSON object bounds
-  const startIdx = cleaned.indexOf('{');
-  const endIdx = cleaned.lastIndexOf('}');
-  if (startIdx !== -1 && endIdx !== -1 && endIdx > startIdx) {
-    cleaned = cleaned.slice(startIdx, endIdx + 1);
-  }
-  return cleaned;
 }
 
 /**
@@ -148,57 +124,24 @@ Tugas Anda:
     }
   }
 
-  // Send request to 9Router OpenAI-compatible endpoint with retry
-  const endpoint = `${ROUTER_BASE_URL.replace(/\/+$/, '')}/chat/completions`;
-  const maxRetries = 2;
-  let lastErr = null;
+  // Send request to 9Router OpenAI-compatible endpoint via shared AI client
+  const { primaryModel, fallbackModel } = getRouterConfig();
+  const { content: rawContent } = await call9RouterChatCompletion({
+    models: [primaryModel, fallbackModel],
+    messages: [{ role: 'user', content: contentParts }],
+    temperature: 0.1,
+    perAttemptTimeoutMs: 45000,
+    totalBudgetMs: 90000,
+    maxRetries: 1,
+    logPrefix: '[fbAiExtractor]',
+  });
 
-  for (let attempt = 0; attempt <= maxRetries; attempt++) {
-    const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), 90000);
+  const cleaned = cleanJsonOutput(rawContent);
+  if (!cleaned) {
+    throw new Error(`AI response did not contain valid JSON content: ${rawContent.slice(0, 200)}`);
+  }
 
-    try {
-      if (attempt > 0) {
-        console.log(`[fbAiExtractor] Mencoba ulang request AI (Percobaan ${attempt + 1}/${maxRetries + 1})...`);
-        await new Promise((r) => setTimeout(r, 2000));
-      }
-
-      const response = await fetch(endpoint, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${ROUTER_API_KEY}`,
-        },
-        body: JSON.stringify({
-          model: ROUTER_MODEL,
-          stream: false,
-          temperature: 0.1,
-          messages: [
-            {
-              role: 'user',
-              content: contentParts,
-            },
-          ],
-        }),
-        signal: controller.signal,
-      });
-
-      clearTimeout(timeoutId);
-
-      if (!response.ok) {
-        const errText = await response.text();
-        throw new Error(`9Router API error [${response.status}]: ${errText}`);
-      }
-
-      const data = await response.json();
-      const rawContent = data.choices?.[0]?.message?.content || '';
-      const cleaned = cleanJsonOutput(rawContent);
-
-      if (!cleaned) {
-        throw new Error(`AI response did not contain valid JSON content: ${rawContent.slice(0, 200)}`);
-      }
-
-      const parsed = JSON.parse(cleaned);
+  const parsed = JSON.parse(cleaned);
 
       // Validate and guarantee expected fallback structure
       return {
@@ -230,13 +173,4 @@ Tugas Anda:
         ai_summary: parsed.ai_summary || 'Ekstraksi otomatis oleh AI Vision Loxer',
         raw_ai_response: rawContent,
       };
-    } catch (err) {
-      clearTimeout(timeoutId);
-      lastErr = err;
-      console.warn(`[fbAiExtractor] Percobaan ${attempt + 1} gagal:`, err.message);
-    }
-  }
-
-  console.error('[fbAiExtractor] Seluruh percobaan ekstraksi AI gagal:', lastErr?.message);
-  throw lastErr;
 }

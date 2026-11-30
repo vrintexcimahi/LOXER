@@ -22,10 +22,6 @@ export interface AiPhotoEnhanceResult {
   message?: string;
 }
 
-const IMAGEN_PUBLIC_ENDPOINT = 'https://img.vrintex.web.id';
-const IMAGEN_API_KEY = 'img_6e2911a86ad77d8b72ec040d95546c4392de4c8f250dda44';
-const IMAGEN_MODEL = 'antigravity/gemini-3.1-flash-image';
-
 /**
  * Detect gender from candidate name or bio
  */
@@ -199,112 +195,32 @@ export async function callAiPhotoEnhancer(
   // Strict structured 4K upscale restoration JSON prompt + System Instruction
   const upscale4kPromptJson = params.customPrompt || getStrictUpscale4kPrompt();
 
-  // 1. Try Backend Proxy First (Fast LAN / Reverse Proxy)
-  try {
-    const token = await resolveAdminToken();
-    const resp = await fetch('/api/admin/ai-enhance-photo', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        ...(token ? { Authorization: `Bearer ${token}` } : {}),
-      },
-      body: JSON.stringify({
-        imageUrl: params.imageUrl,
-        fullName: cleanName,
-        headline: cleanHeadline,
-        gender: detectedGender,
-        mode,
-        customPrompt: mode === 'enhance' ? upscale4kPromptJson : params.customPrompt,
-      }),
-    });
-
-    if (resp.ok) {
-      const data = await resp.json();
-      if (data.ok && data.photo_url) {
-        return {
-          ok: true,
-          photo_url: data.photo_url,
-          message: data.message || (mode === 'enhance' ? 'Berhasil di-upscale ke 4K Ultra HD!' : 'Foto profil baru berhasil digenerate!'),
-        };
-      } else if (data.message && mode === 'enhance') {
-        throw new Error(data.message);
-      }
-    }
-  } catch (backendErr) {
-    console.warn('[callAiPhotoEnhancer] Backend proxy error, falling back to direct API:', backendErr);
-  }
-
-  // 2. Direct Fallback to Imagen API (https://img.vrintex.web.id)
-  if (mode === 'enhance') {
-    if (!params.imageUrl) {
-      throw new Error('Tidak ada gambar referensi asli yang dapat di-upscale.');
-    }
-
-    const resp = await fetch(`${IMAGEN_PUBLIC_ENDPOINT}/v1/images/generations`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'x-api-key': IMAGEN_API_KEY,
-      },
-      body: JSON.stringify({
-        prompt: upscale4kPromptJson,
-        image: params.imageUrl,
-        model: IMAGEN_MODEL,
-        response_format: 'url',
-        n: 1,
-      }),
-    });
-
-    if (!resp.ok) {
-      const errText = await resp.text().catch(() => '');
-      throw new Error(`AI Imagen gagal melakukan 4K upscale (HTTP ${resp.status}): ${errText.slice(0, 180)}`);
-    }
-
-    const json = await resp.json();
-    const url = json?.data?.[0]?.url;
-    if (!url) {
-      throw new Error('AI Imagen tidak mengembalikan URL gambar hasil restorasi.');
-    }
-
-    return {
-      ok: true,
-      photo_url: url,
-      message: 'Foto profil berhasil di-upscale ke 4K Ultra HD!',
-    };
-  }
-
-  // 3. Mode 'regenerate': generate studio portrait variation
-  const genderDesc = detectedGender === 'wanita' ? 'wanita Indonesia' : 'pria Indonesia';
-  const regenPrompt = params.customPrompt ||
-    `Pas foto formal studio profesional ultra HD kualitas 4K untuk kandidat pelamar kerja ${genderDesc} bernama ${cleanName}, profesi ${cleanHeadline}. Berpenampilan rapi, busana kerja formal elegan, wajah Indonesia natural, senyum ramah profesional, pencahayaan studio tajam jernih, latar belakang studio polos formal netral.`;
-
-  const genResp = await fetch(`${IMAGEN_PUBLIC_ENDPOINT}/generate`, {
+  // Proxy through authenticated LOXER server backend endpoint (/api/admin/ai-enhance-photo)
+  const token = await resolveAdminToken();
+  const resp = await fetch('/api/admin/ai-enhance-photo', {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
-      'x-api-key': IMAGEN_API_KEY,
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
     },
     body: JSON.stringify({
-      prompt: regenPrompt,
-      model: IMAGEN_MODEL,
-      n: 1,
+      imageUrl: params.imageUrl,
+      fullName: cleanName,
+      headline: cleanHeadline,
+      gender: detectedGender,
+      mode,
+      customPrompt: mode === 'enhance' ? upscale4kPromptJson : params.customPrompt,
     }),
   });
 
-  if (!genResp.ok) {
-    const errText = await genResp.text().catch(() => '');
-    throw new Error(`HTTP ${genResp.status} dari AI Imagen: ${errText.slice(0, 150)}`);
-  }
-
-  const genJson = await genResp.json();
-  const genUrl = genJson?.images?.[0];
-  if (!genUrl) {
-    throw new Error('AI Imagen tidak mengembalikan URL gambar.');
+  const data = await resp.json().catch(() => ({}));
+  if (!resp.ok || !data.ok || !data.photo_url) {
+    throw new Error(data?.message || `AI Photo Enhancer gagal melalui server proxy (HTTP ${resp.status}).`);
   }
 
   return {
     ok: true,
-    photo_url: genUrl,
-    message: 'Foto profil baru berhasil digenerate dengan AI Imagen!',
+    photo_url: data.photo_url,
+    message: data.message || (mode === 'enhance' ? 'Berhasil di-upscale ke 4K Ultra HD!' : 'Foto profil baru berhasil digenerate!'),
   };
 }

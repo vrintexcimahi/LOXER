@@ -514,6 +514,40 @@ async function runTests() {
     console.log('OK: BUG-015 & BUG-016 regression checks passed');
   }
 
+  // BUG-014: No hardcoded third-party API keys in source or client direct Imagen secret exposure
+  {
+    const filesToScan = [
+      path.join(CWD, 'src', 'lib', 'aiPhotoEnhancerService.ts'),
+      path.join(CWD, 'server', 'localApiHandler.js'),
+      path.join(CWD, 'server', 'interviewService.js'),
+      path.join(CWD, 'server', 'documentVerificationService.js'),
+      path.join(CWD, 'services', 'smartJobExtractorService.js'),
+      path.join(CWD, 'services', 'smartCvExtractorService.js'),
+      path.join(CWD, 'services', 'fbAiExtractor.js'),
+      path.join(CWD, 'scripts', 'censor_single_poster.py'),
+    ];
+    const leakedLiterals = [
+      'img_6e2911a86ad77d8b72ec040d95546c4392de4c8f250dda44',
+      'sk-vrintex-2026-fixed',
+      'sk-8a5519a24dcaa639-lak6mu-729b8007',
+    ];
+    for (const file of filesToScan) {
+      const content = fs.readFileSync(file, 'utf8');
+      for (const secret of leakedLiterals) {
+        assert.ok(
+          !content.includes(secret),
+          `BUG-014a: Hardcoded API key must not remain in ${path.relative(CWD, file)}`
+        );
+      }
+    }
+    const clientEnhancerSrc = fs.readFileSync(path.join(CWD, 'src', 'lib', 'aiPhotoEnhancerService.ts'), 'utf8');
+    assert.ok(
+      !clientEnhancerSrc.includes("'x-api-key'"),
+      'BUG-014b: Client aiPhotoEnhancerService must proxy via backend without x-api-key headers'
+    );
+    console.log('OK: BUG-014 regression checks passed');
+  }
+
   closeLocalDb();
   console.log('All security regression checks passed.');
 }

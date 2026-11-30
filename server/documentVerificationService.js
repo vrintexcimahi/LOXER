@@ -7,6 +7,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
+import { call9RouterChatCompletion, cleanJsonOutput, getRouterConfig } from '../services/aiClientService.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -779,25 +780,6 @@ export function adminRequestCorrection(db, adminId, documentId, options = {}) {
 }
 
 /**
- * Clean JSON output from LLM responses (strips markdown code fences)
- */
-function cleanJsonOutput(text) {
-  if (!text) return null;
-  let cleaned = text.trim();
-  if (cleaned.startsWith('```json')) {
-    cleaned = cleaned.replace(/^```json\s*/i, '').replace(/\s*```$/, '');
-  } else if (cleaned.startsWith('```')) {
-    cleaned = cleaned.replace(/^```\s*/i, '').replace(/\s*```$/, '');
-  }
-  const startIdx = cleaned.indexOf('{');
-  const endIdx = cleaned.lastIndexOf('}');
-  if (startIdx !== -1 && endIdx !== -1 && endIdx > startIdx) {
-    cleaned = cleaned.slice(startIdx, endIdx + 1);
-  }
-  return cleaned;
-}
-
-/**
  * AI-Powered Document OCR & Verification (Gemini 3.8 Flash High via 9Router)
  */
 export async function extractDocumentOcrWithAi(db, adminId, documentId) {
@@ -816,7 +798,7 @@ export async function extractDocumentOcrWithAi(db, adminId, documentId) {
     throw error;
   }
 
-  const filePath = path.join(PRIVATE_DOCUMENTS_DIR, doc.storage_key);
+  const filePath = resolvePrivateDocumentPath(doc.storage_key);
   if (!fs.existsSync(filePath)) {
     const error = new Error('Berkas fisik dokumen tidak ditemukan di VPS storage.');
     error.status = 404;
@@ -824,9 +806,7 @@ export async function extractDocumentOcrWithAi(db, adminId, documentId) {
   }
 
   const fileBuffer = fs.readFileSync(filePath);
-  const routerBaseUrl = process.env.VITE_9ROUTER_URL || process.env.ROUTER_BASE_URL || 'http://192.168.1.14:20128/v1';
-  const routerApiKey = process.env.VITE_9ROUTER_KEY || process.env.ROUTER_API_KEY || 'sk-vrintex-2026-fixed';
-  const model = process.env.ROUTER_VISION_MODEL || 'ag/gemini-3.8-flash-high';
+  const { primaryModel } = getRouterConfig();
 
   let ocrResult = null;
 
@@ -892,31 +872,18 @@ Format output WAJIB HANYA JSON murni tanpa markdown:
       });
     }
 
-    const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 20000);
-
-    const resp = await fetch(`${routerBaseUrl}/chat/completions`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${routerApiKey}`,
-      },
-      body: JSON.stringify({
-        model,
-        messages: [{ role: 'user', content: userContent }],
-        temperature: 0.1,
-      }),
-      signal: controller.signal,
+    const { content } = await call9RouterChatCompletion({
+      models: [primaryModel],
+      messages: [{ role: 'user', content: userContent }],
+      temperature: 0.1,
+      perAttemptTimeoutMs: 20000,
+      totalBudgetMs: 22000,
+      maxRetries: 0,
+      logPrefix: '[extractDocumentOcrWithAi]',
     });
-    clearTimeout(timeout);
-
-    if (resp.ok) {
-      const respData = await resp.json();
-      const content = respData.choices?.[0]?.message?.content || '';
-      const cleaned = cleanJsonOutput(content);
-      if (cleaned) {
-        ocrResult = JSON.parse(cleaned);
-      }
+    const cleaned = cleanJsonOutput(content);
+    if (cleaned) {
+      ocrResult = JSON.parse(cleaned);
     }
   } catch (err) {
     console.warn('[extractDocumentOcrWithAi] 9Router call notice:', err.message);

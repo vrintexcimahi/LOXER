@@ -5,6 +5,7 @@
  */
 
 import { ProviderCircuitBreaker } from '../services/resilienceService.js';
+import { call9RouterChatCompletion, getRouterConfig } from '../services/aiClientService.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
@@ -12,11 +13,6 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 
 const execFileAsync = promisify(execFile);
-
-const ROUTER_BASE_URL = process.env.VITE_9ROUTER_URL || process.env.ROUTER_BASE_URL || 'http://192.168.1.14:20128/v1';
-const ROUTER_API_KEY = process.env.VITE_9ROUTER_KEY || process.env.ROUTER_API_KEY || 'sk-vrintex-2026-fixed';
-const PRIMARY_MODEL = process.env.ROUTER_VISION_MODEL || 'ag/gemini-3.8-flash-high';
-const FALLBACK_MODEL = 'gemini/gemini-3.8-flash';
 
 // Audio Cache Directory in public/uploads/interview_audio
 const AUDIO_UPLOAD_DIR = path.resolve(process.cwd(), 'public', 'uploads', 'interview_audio');
@@ -73,61 +69,24 @@ const DEFAULT_FALLBACK_QUESTIONS = [
 ];
 
 async function call9RouterChat(messages, temperature = 0.2, jsonMode = false) {
-  if (aiInterviewCircuitBreaker.isOpen()) {
-    console.warn('[interviewService] aiInterviewCircuitBreaker is OPEN. Providing fast fallback.');
+  try {
+    const { primaryModel, fallbackModel } = getRouterConfig();
+    const { content } = await call9RouterChatCompletion({
+      models: [primaryModel, fallbackModel],
+      messages,
+      temperature,
+      jsonMode,
+      circuitBreaker: aiInterviewCircuitBreaker,
+      perAttemptTimeoutMs: 25000,
+      totalBudgetMs: 55000,
+      maxRetries: 0,
+      logPrefix: '[interviewService]',
+    });
+    return content || null;
+  } catch (err) {
+    console.warn('[interviewService] 9Router fallback notice:', err.message);
     return null;
   }
-
-  const endpoint = `${ROUTER_BASE_URL.replace(/\/+$/, '')}/chat/completions`;
-  const models = [PRIMARY_MODEL, FALLBACK_MODEL];
-  let lastErr = null;
-
-  for (const model of models) {
-    const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 35000);
-
-    try {
-      const payload = {
-        model,
-        stream: false,
-        temperature,
-        messages,
-      };
-      if (jsonMode) {
-        payload.response_format = { type: 'json_object' };
-      }
-
-      const resp = await fetch(endpoint, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${ROUTER_API_KEY}`,
-        },
-        body: JSON.stringify(payload),
-        signal: controller.signal,
-      });
-
-      clearTimeout(timeout);
-
-      if (!resp.ok) {
-        lastErr = new Error(`HTTP ${resp.status}`);
-        continue;
-      }
-
-      const data = await resp.json();
-      const content = data?.choices?.[0]?.message?.content;
-      if (content) {
-        aiInterviewCircuitBreaker.recordSuccess();
-        return content;
-      }
-    } catch (err) {
-      clearTimeout(timeout);
-      lastErr = err;
-    }
-  }
-
-  aiInterviewCircuitBreaker.recordFailure(lastErr || new Error('All 9Router interview AI models failed'));
-  return null;
 }
 
 /**
@@ -301,45 +260,32 @@ export async function transcribeAudioBuffer(buffer, mimeType = 'audio/webm') {
     } catch {}
   }
 
-  // Fallback to Gemini Multimodal audio transcription via 9Router
+  // Fallback to Gemini Multimodal audio transcription via shared 9Router client
   try {
     const base64Audio = buffer.toString('base64');
-    const endpoint = `${ROUTER_BASE_URL.replace(/\/+$/, '')}/chat/completions`;
-    const resp = await fetch(endpoint, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${ROUTER_API_KEY}`,
-      },
-      body: JSON.stringify({
-        model: PRIMARY_MODEL,
-        stream: false,
-        temperature: 0.1,
-        messages: [
-          {
-            role: 'user',
-            content: [
-              {
-                type: 'text',
-                text: 'Dengarkan rekaman audio pelamar kerja ini. Transkripsikan apa yang dikatakan kandidat secara akurat dalam Bahasa Indonesia. Tuliskan HANYA teks transkripsi murni tanpa tanda petik atau kata pengantar apapun.',
+    const text = await call9RouterChat(
+      [
+        {
+          role: 'user',
+          content: [
+            {
+              type: 'text',
+              text: 'Dengarkan rekaman audio pelamar kerja ini. Transkripsikan apa yang dikatakan kandidat secara akurat dalam Bahasa Indonesia. Tuliskan HANYA teks transkripsi murni tanpa tanda petik atau kata pengantar apapun.',
+            },
+            {
+              type: 'image_url',
+              image_url: {
+                url: `data:${mimeType};base64,${base64Audio}`,
               },
-              {
-                type: 'image_url',
-                image_url: {
-                  url: `data:${mimeType};base64,${base64Audio}`,
-                },
-              },
-            ],
-          },
-        ],
-      }),
-    });
-    if (resp.ok) {
-      const data = await resp.json();
-      const text = data?.choices?.[0]?.message?.content?.trim();
-      if (text) {
-        return { success: true, text };
-      }
+            },
+          ],
+        },
+      ],
+      0.1,
+      false
+    );
+    if (text && text.trim()) {
+      return { success: true, text: text.trim() };
     }
   } catch (geminiErr) {
     console.warn('[interviewService] Gemini multimodal STT fallback notice:', geminiErr.message);

@@ -1,8 +1,8 @@
 import sys, os, json, base64, re, argparse, io
 from PIL import Image, ImageFilter
 
-ROUTER_BASE_URL = os.environ.get('VITE_9ROUTER_URL') or os.environ.get('ROUTER_BASE_URL') or 'http://192.168.1.14:20128/v1'
-ROUTER_API_KEY = os.environ.get('VITE_9ROUTER_KEY') or os.environ.get('ROUTER_API_KEY') or 'sk-vrintex-2026-fixed'
+ROUTER_BASE_URL = (os.environ.get('VITE_9ROUTER_URL') or os.environ.get('ROUTER_BASE_URL') or '').strip()
+ROUTER_API_KEY = (os.environ.get('VITE_9ROUTER_KEY') or os.environ.get('ROUTER_API_KEY') or '').strip()
 PRIMARY_MODEL = os.environ.get('ROUTER_VISION_MODEL') or 'ag/gemini-3.8-flash-high'
 FALLBACK_MODEL = 'gemini/gemini-3.8-flash'
 
@@ -34,6 +34,9 @@ def detect_ai_features(image_path):
     2. Company brandmark / logo bounding box for company profile.
     Returns: { "censor_boxes": [...], "logo_box": [...] or None }
     """
+    if not ROUTER_BASE_URL or not ROUTER_API_KEY:
+        return {"censor_boxes": [], "logo_box": None}
+
     try:
         import requests
     except ImportError:

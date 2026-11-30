@@ -6176,10 +6176,16 @@ For every restoration request:
 
     const strictUpscale4kPromptString = `${SYSTEM_RESTORATION_INSTRUCTION}\n\nSTRICT_RESTORATION_SPECIFICATION:\n${JSON.stringify(STRICT_UPSCALE_4K_PROMPT_CONFIG, null, 2)}`;
 
-    // Imagen API credentials & endpoints
-    const IMAGEN_API_KEY = process.env.IMAGEN_API_KEY || 'img_6e2911a86ad77d8b72ec040d95546c4392de4c8f250dda44';
+    // Imagen API credentials & endpoints (env-only)
+    const IMAGEN_API_KEY = (process.env.IMAGEN_API_KEY || '').trim();
+    if (!IMAGEN_API_KEY) {
+      return sendJson(res, 503, {
+        ok: false,
+        message: 'Layanan AI Imagen belum dikonfigurasi pada server (set IMAGEN_API_KEY di environment).',
+      });
+    }
     const PRIMARY_IMAGEN_URL = process.env.IMAGEN_LOCAL_URL || 'http://127.0.0.1:8101';
-    const FALLBACK_IMAGEN_URL = 'https://img.vrintex.web.id';
+    const FALLBACK_IMAGEN_URL = (process.env.IMAGEN_PUBLIC_URL || 'https://img.vrintex.web.id').trim();
 
     async function callImagen(path, payload) {
       const urlsToTry = [PRIMARY_IMAGEN_URL, FALLBACK_IMAGEN_URL];
