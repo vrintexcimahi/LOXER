@@ -7,16 +7,12 @@
  */
 
 import { ProviderCircuitBreaker } from './resilienceService.js';
+import { call9RouterChatCompletion, cleanJsonOutput, getRouterConfig, sanitizeExternalHttpUrl } from './aiClientService.js';
 
 export const aiJobCircuitBreaker = new ProviderCircuitBreaker('9Router-JobAI', {
   failureThreshold: 5,
   resetTimeout: 30000,
 });
-
-const ROUTER_BASE_URL = process.env.VITE_9ROUTER_URL || process.env.ROUTER_BASE_URL || '';
-const ROUTER_API_KEY = process.env.VITE_9ROUTER_KEY || process.env.ROUTER_API_KEY || '';
-const PRIMARY_MODEL = process.env.ROUTER_VISION_MODEL || 'ag/gemini-3.8-flash-high';
-const FALLBACK_MODEL = 'gemini/gemini-3.8-flash';
 
 export const STANDARD_CATEGORIES = [
   'Teknologi & IT',
@@ -38,51 +34,10 @@ export const STANDARD_CATEGORIES = [
 
 /**
  * Sanitize and validate external application URLs (Saran 33)
- * Blocks suspicious protocols, loops, and dangerous URIs
+ * Blocks suspicious protocols, loops, metadata IPs, and dangerous URIs
  */
 export function sanitizeApplicationUrl(rawUrl) {
-  if (!rawUrl || typeof rawUrl !== 'string') return '';
-  const trimmed = rawUrl.trim();
-  if (!trimmed) return '';
-  try {
-    const parsed = new URL(trimmed);
-    if (!['http:', 'https:'].includes(parsed.protocol)) {
-      return '';
-    }
-    const hostname = parsed.hostname.toLowerCase();
-    if (
-      hostname === 'localhost' ||
-      hostname === '127.0.0.1' ||
-      hostname.startsWith('192.168.') ||
-      hostname.startsWith('10.') ||
-      hostname.endsWith('.onion') ||
-      hostname.endsWith('.local')
-    ) {
-      return '';
-    }
-    return parsed.toString();
-  } catch {
-    return '';
-  }
-}
-
-/**
- * Clean JSON output from LLM responses (strips markdown code fences)
- */
-function cleanJsonOutput(text) {
-  if (!text) return null;
-  let cleaned = text.trim();
-  if (cleaned.startsWith('```json')) {
-    cleaned = cleaned.replace(/^```json\s*/i, '').replace(/\s*```$/, '');
-  } else if (cleaned.startsWith('```')) {
-    cleaned = cleaned.replace(/^```\s*/i, '').replace(/\s*```$/, '');
-  }
-  const startIdx = cleaned.indexOf('{');
-  const endIdx = cleaned.lastIndexOf('}');
-  if (startIdx !== -1 && endIdx !== -1 && endIdx > startIdx) {
-    cleaned = cleaned.slice(startIdx, endIdx + 1);
-  }
-  return cleaned;
+  return sanitizeExternalHttpUrl(rawUrl);
 }
 
 /**
@@ -115,14 +70,15 @@ function matchStandardCategory(rawCategory) {
 }
 
 /**
- * Fetch and extract text from an external web URL or Facebook post
+ * Fetch and extract text from an external web URL or Facebook post (with SSRF guard)
  */
 async function fetchLinkContent(url) {
-  if (!url || typeof url !== 'string' || !url.startsWith('http')) return '';
+  const safeUrl = sanitizeExternalHttpUrl(url);
+  if (!safeUrl) return '';
   try {
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), 8000);
-    const resp = await fetch(url, {
+    const resp = await fetch(safeUrl, {
       signal: controller.signal,
       headers: {
         'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36',
@@ -130,7 +86,7 @@ async function fetchLinkContent(url) {
       },
     });
     clearTimeout(timeout);
-    if (!resp.ok) return `URL: ${url} (HTTP ${resp.status})`;
+    if (!resp.ok) return `URL: ${safeUrl} (HTTP ${resp.status})`;
     const html = await resp.text();
     // Quick extract title, meta description, og:description
     const ogDesc = html.match(/<meta\s+property=["']og:description["']\s+content=["']([^"']+)["']/i)?.[1] || '';
@@ -145,9 +101,9 @@ async function fetchLinkContent(url) {
       .slice(0, 3000)
       .trim();
 
-    return `URL: ${url}\nTitle: ${ogTitle || pageTitle}\nMeta Description: ${ogDesc}\nPage Text Snippet:\n${textSnippet}`;
+    return `URL: ${safeUrl}\nTitle: ${ogTitle || pageTitle}\nMeta Description: ${ogDesc}\nPage Text Snippet:\n${textSnippet}`;
   } catch (err) {
-    return `URL: ${url} (Gagal mengambil konten web: ${err.message})`;
+    return `URL: ${safeUrl} (Gagal mengambil konten web: ${err.message})`;
   }
 }
 
@@ -236,110 +192,52 @@ Format output WAJIB HANYA JSON murni tanpa markdown, tanpa backtick, sesuai skem
     });
   }
 
-  const endpoint = `${ROUTER_BASE_URL.replace(/\/+$/, '')}/chat/completions`;
-  const candidateModels = [PRIMARY_MODEL, FALLBACK_MODEL, 'gemini/gemini-3.7-flash'];
-  let lastError = null;
+  const { primaryModel, fallbackModel } = getRouterConfig();
+  const candidateModels = [primaryModel, fallbackModel, 'gemini/gemini-3.7-flash'];
 
-  if (aiJobCircuitBreaker.isOpen()) {
-    throw new Error('CircuitBreaker [9Router-JobAI] sedang OPEN (cooldown kegagalan upstream aktif). Silakan coba 30 detik lagi.');
+  const { content: rawText, model } = await call9RouterChatCompletion({
+    models: candidateModels,
+    messages: [{ role: 'user', content: userContent }],
+    temperature: 0.1,
+    circuitBreaker: aiJobCircuitBreaker,
+    perAttemptTimeoutMs: 25000,
+    totalBudgetMs: 75000,
+    maxRetries: 1,
+    logPrefix: '[smartJobExtractorService]',
+  });
+
+  const cleanedJson = cleanJsonOutput(rawText);
+  if (!cleanedJson) {
+    const parseErr = new Error(`9Router tidak mengembalikan format JSON valid: ${rawText.slice(0, 150)}`);
+    aiJobCircuitBreaker.recordFailure(parseErr);
+    throw parseErr;
   }
 
-  for (const model of candidateModels) {
-    const maxRetries = 2;
+  const parsed = JSON.parse(cleanedJson);
 
-    for (let attempt = 0; attempt <= maxRetries; attempt++) {
-      if (attempt > 0) {
-        const jitter = Math.floor(Math.random() * 400);
-        const delayMs = attempt * 1500 + jitter;
-        console.log(`[smartJobExtractorService] Menunggu jeda backoff ${delayMs}ms sebelum retry model ${model} (percobaan ke-${attempt + 1})...`);
-        await new Promise((resolve) => setTimeout(resolve, delayMs));
-      }
-
-      const controller = new AbortController();
-      const timeout = setTimeout(() => controller.abort(), 65000);
-
-      try {
-        console.log(`[smartJobExtractorService] Mengirim request ke 9Router dengan model ${model}...`);
-        const resp = await fetch(endpoint, {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            Authorization: `Bearer ${ROUTER_API_KEY}`,
-          },
-          body: JSON.stringify({
-            model,
-            stream: false,
-            temperature: 0.1,
-            messages: [
-              {
-                role: 'user',
-                content: userContent,
-              },
-            ],
-          }),
-          signal: controller.signal,
-        });
-
-        clearTimeout(timeout);
-
-        if (!resp.ok) {
-          const errText = await resp.text();
-          if ((resp.status === 429 || resp.status === 503) && attempt < maxRetries) {
-            console.warn(`[smartJobExtractorService] Model ${model} mengembalikan HTTP ${resp.status}, bersiap melakukan retry dengan backoff...`);
-            continue;
-          }
-          throw new Error(`9Router [${resp.status}]: ${errText}`);
-        }
-
-        const data = await resp.json();
-        const rawText = data.choices?.[0]?.message?.content || '';
-        const cleanedJson = cleanJsonOutput(rawText);
-
-        if (!cleanedJson) {
-          throw new Error(`9Router tidak mengembalikan format JSON valid: ${rawText.slice(0, 150)}`);
-        }
-
-        const parsed = JSON.parse(cleanedJson);
-
-        // Normalize and sanitize all fields
-        const result = {
-          title: (parsed.title || 'Lowongan Kerja').trim(),
-          company_name: (parsed.company_name || 'Mitra LOXER').trim(),
-          category: matchStandardCategory(parsed.category),
-          location_city: (parsed.location_city || 'Bandung / Cimahi').trim(),
-          job_type: ['full-time', 'part-time', 'contract', 'freelance', 'internship'].includes(parsed.job_type)
-            ? parsed.job_type
-            : 'full-time',
-          salary_min: typeof parsed.salary_min === 'number' ? parsed.salary_min : parseInt(parsed.salary_min || '0', 10) || 0,
-          salary_max: typeof parsed.salary_max === 'number' ? parsed.salary_max : parseInt(parsed.salary_max || '0', 10) || 0,
-          description: (parsed.description || '').trim(),
-          requirements: (parsed.requirements || '').trim(),
-          benefits: (parsed.benefits || '').trim(),
-          quota: typeof parsed.quota === 'number' ? Math.max(1, parsed.quota) : parseInt(parsed.quota || '1', 10) || 1,
-          application_url: sanitizeApplicationUrl(parsed.application_url || postUrl || ''),
-          contact_phone: (parsed.contact_phone || '').trim(),
-          poster_url: imageBase64 ? imageBase64 : '',
-          contact_boxes: Array.isArray(parsed.contact_boxes) ? parsed.contact_boxes : [],
-          logo_box: Array.isArray(parsed.logo_box) && parsed.logo_box.length === 4 ? parsed.logo_box : null,
-          ai_notes: (parsed.ai_notes || 'Diekstrak & disesuaikan otomatis oleh Agen AI Gemini 3.8 LOXER').trim(),
-          confidence_score: typeof parsed.confidence_score === 'number' ? parsed.confidence_score : 90,
-          extracted_at: new Date().toISOString(),
-          ai_model_used: model,
-        };
-
-        aiJobCircuitBreaker.recordSuccess();
-        return result;
-      } catch (err) {
-        clearTimeout(timeout);
-        lastError = err;
-        console.warn(`[smartJobExtractorService] Percobaan model ${model} (ke-${attempt + 1}) gagal:`, err.message);
-        if (attempt >= maxRetries) {
-          break;
-        }
-      }
-    }
-  }
-
-  aiJobCircuitBreaker.recordFailure(lastError || new Error('Gagal mengekstrak iklan loker dari poster/link.'));
-  throw lastError || new Error('Gagal mengekstrak iklan loker dari poster/link.');
+  // Normalize and sanitize all fields
+  return {
+    title: (parsed.title || 'Lowongan Kerja').trim(),
+    company_name: (parsed.company_name || 'Mitra LOXER').trim(),
+    category: matchStandardCategory(parsed.category),
+    location_city: (parsed.location_city || 'Bandung / Cimahi').trim(),
+    job_type: ['full-time', 'part-time', 'contract', 'freelance', 'internship'].includes(parsed.job_type)
+      ? parsed.job_type
+      : 'full-time',
+    salary_min: typeof parsed.salary_min === 'number' ? parsed.salary_min : parseInt(parsed.salary_min || '0', 10) || 0,
+    salary_max: typeof parsed.salary_max === 'number' ? parsed.salary_max : parseInt(parsed.salary_max || '0', 10) || 0,
+    description: (parsed.description || '').trim(),
+    requirements: (parsed.requirements || '').trim(),
+    benefits: (parsed.benefits || '').trim(),
+    quota: typeof parsed.quota === 'number' ? Math.max(1, parsed.quota) : parseInt(parsed.quota || '1', 10) || 1,
+    application_url: sanitizeApplicationUrl(parsed.application_url || postUrl || ''),
+    contact_phone: (parsed.contact_phone || '').trim(),
+    poster_url: imageBase64 ? imageBase64 : '',
+    contact_boxes: Array.isArray(parsed.contact_boxes) ? parsed.contact_boxes : [],
+    logo_box: Array.isArray(parsed.logo_box) && parsed.logo_box.length === 4 ? parsed.logo_box : null,
+    ai_notes: (parsed.ai_notes || 'Diekstrak & disesuaikan otomatis oleh Agen AI Gemini 3.8 LOXER').trim(),
+    confidence_score: typeof parsed.confidence_score === 'number' ? parsed.confidence_score : 90,
+    extracted_at: new Date().toISOString(),
+    ai_model_used: model,
+  };
 }

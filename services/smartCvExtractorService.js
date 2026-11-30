@@ -7,16 +7,12 @@
  */
 
 import { ProviderCircuitBreaker } from './resilienceService.js';
+import { call9RouterChatCompletion, cleanJsonOutput, getRouterConfig, sanitizeExternalHttpUrl } from './aiClientService.js';
 
 export const aiCvCircuitBreaker = new ProviderCircuitBreaker('9Router-CvAI', {
   failureThreshold: 5,
   resetTimeout: 30000,
 });
-
-const ROUTER_BASE_URL = process.env.VITE_9ROUTER_URL || process.env.ROUTER_BASE_URL || '';
-const ROUTER_API_KEY = process.env.VITE_9ROUTER_KEY || process.env.ROUTER_API_KEY || '';
-const PRIMARY_MODEL = process.env.ROUTER_VISION_MODEL || 'ag/gemini-3.8-flash-high';
-const FALLBACK_MODEL = 'gemini/gemini-3.8-flash';
 
 const STANDARD_TALENT_CATEGORIES = [
   'Teknologi & IT',
@@ -36,25 +32,6 @@ const STANDARD_TALENT_CATEGORIES = [
   'Operasional & Logistik',
   'Umum & Jasa',
 ];
-
-/**
- * Clean JSON output from LLM responses (strips markdown code fences)
- */
-function cleanJsonOutput(text) {
-  if (!text) return null;
-  let cleaned = text.trim();
-  if (cleaned.startsWith('```json')) {
-    cleaned = cleaned.replace(/^```json\s*/i, '').replace(/\s*```$/, '');
-  } else if (cleaned.startsWith('```')) {
-    cleaned = cleaned.replace(/^```\s*/i, '').replace(/\s*```$/, '');
-  }
-  const startIdx = cleaned.indexOf('{');
-  const endIdx = cleaned.lastIndexOf('}');
-  if (startIdx !== -1 && endIdx !== -1 && endIdx > startIdx) {
-    cleaned = cleaned.slice(startIdx, endIdx + 1);
-  }
-  return cleaned;
-}
 
 /**
  * Match a raw category string to standard LOXER talent categories
@@ -216,16 +193,19 @@ Format output WAJIB HANYA JSON murni tanpa markdown, tanpa backtick:
   if (imageBase64 && typeof imageBase64 === 'string') {
     let formattedUrl = null;
     if (imageBase64.startsWith('http://') || imageBase64.startsWith('https://')) {
-      try {
-        const imgResp = await fetch(imageBase64);
-        if (imgResp.ok) {
-          const arrayBuf = await imgResp.arrayBuffer();
-          const mime = imgResp.headers.get('content-type') || 'image/jpeg';
-          const b64 = Buffer.from(arrayBuf).toString('base64');
-          formattedUrl = `data:${mime};base64,${b64}`;
+      const safeImgUrl = sanitizeExternalHttpUrl(imageBase64);
+      if (safeImgUrl) {
+        try {
+          const imgResp = await fetch(safeImgUrl, { signal: AbortSignal.timeout(8000) });
+          if (imgResp.ok) {
+            const arrayBuf = await imgResp.arrayBuffer();
+            const mime = imgResp.headers.get('content-type') || 'image/jpeg';
+            const b64 = Buffer.from(arrayBuf).toString('base64');
+            formattedUrl = `data:${mime};base64,${b64}`;
+          }
+        } catch (err) {
+          console.warn('[smartCvExtractorService] Failed to fetch image URL for inline_data:', err.message);
         }
-      } catch (err) {
-        console.warn('[smartCvExtractorService] Failed to fetch image URL for inline_data:', err.message);
       }
     } else if (imageBase64.startsWith('data:image/')) {
       formattedUrl = imageBase64;
@@ -241,131 +221,73 @@ Format output WAJIB HANYA JSON murni tanpa markdown, tanpa backtick:
     }
   }
 
-  const endpoint = `${ROUTER_BASE_URL.replace(/\/+$/, '')}/chat/completions`;
-  const candidateModels = [PRIMARY_MODEL, FALLBACK_MODEL, 'gemini/gemini-3.7-flash'];
-  let lastError = null;
+  const { primaryModel, fallbackModel } = getRouterConfig();
+  const candidateModels = [primaryModel, fallbackModel, 'gemini/gemini-3.7-flash'];
 
-  if (aiCvCircuitBreaker.isOpen()) {
-    throw new Error('CircuitBreaker [9Router-CvAI] sedang OPEN (cooldown kegagalan upstream aktif). Silakan coba 30 detik lagi.');
+  const { content: rawText, model } = await call9RouterChatCompletion({
+    models: candidateModels,
+    messages: [{ role: 'user', content: userContent }],
+    temperature: 0.1,
+    circuitBreaker: aiCvCircuitBreaker,
+    perAttemptTimeoutMs: 25000,
+    totalBudgetMs: 75000,
+    maxRetries: 1,
+    logPrefix: '[smartCvExtractorService]',
+  });
+
+  const cleanedJson = cleanJsonOutput(rawText);
+  if (!cleanedJson) {
+    const parseErr = new Error(`9Router tidak mengembalikan format JSON valid: ${rawText.slice(0, 150)}`);
+    aiCvCircuitBreaker.recordFailure(parseErr);
+    throw parseErr;
   }
 
-  for (const model of candidateModels) {
-    const maxRetries = 2;
+  const parsed = JSON.parse(cleanedJson);
 
-    for (let attempt = 0; attempt <= maxRetries; attempt++) {
-      if (attempt > 0) {
-        const jitter = Math.floor(Math.random() * 400);
-        const delayMs = attempt * 1500 + jitter;
-        console.log(`[smartCvExtractorService] Menunggu jeda backoff ${delayMs}ms sebelum retry model ${model} (percobaan ke-${attempt + 1})...`);
-        await new Promise((resolve) => setTimeout(resolve, delayMs));
-      }
+  const parsedPhotoBox = Array.isArray(parsed.photo_box) && parsed.photo_box.length === 4
+    ? parsed.photo_box.map((n) => Math.max(0, Math.min(1000, parseInt(n, 10) || 0)))
+    : null;
 
-      const controller = new AbortController();
-      const timeout = setTimeout(() => controller.abort(), 65000);
+  const parsedFaceBox = Array.isArray(parsed.face_box) && parsed.face_box.length === 4
+    ? parsed.face_box.map((n) => Math.max(0, Math.min(1000, parseInt(n, 10) || 0)))
+    : null;
 
-      try {
-        console.log(`[smartCvExtractorService] Mengirim request ke 9Router dengan model ${model}...`);
-        const resp = await fetch(endpoint, {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            Authorization: `Bearer ${ROUTER_API_KEY}`,
-          },
-          body: JSON.stringify({
-            model,
-            stream: false,
-            temperature: 0.1,
-            messages: [
-              {
-                role: 'user',
-                content: userContent,
-              },
-            ],
-          }),
-          signal: controller.signal,
-        });
+  const parsedContactBoxes = Array.isArray(parsed.contact_boxes)
+    ? parsed.contact_boxes
+        .filter((b) => Array.isArray(b) && b.length === 4)
+        .map((b) => b.map((n) => Math.max(0, Math.min(1000, parseInt(n, 10) || 0))))
+    : [];
 
-        clearTimeout(timeout);
-
-        if (!resp.ok) {
-          const errText = await resp.text();
-          if ((resp.status === 429 || resp.status === 503) && attempt < maxRetries) {
-            console.warn(`[smartCvExtractorService] Model ${model} mengembalikan HTTP ${resp.status}, bersiap melakukan retry dengan backoff...`);
-            continue;
-          }
-          throw new Error(`9Router [${resp.status}]: ${errText}`);
-        }
-
-      const data = await resp.json();
-      const rawText = data.choices?.[0]?.message?.content || '';
-      const cleanedJson = cleanJsonOutput(rawText);
-
-      if (!cleanedJson) {
-        throw new Error(`9Router tidak mengembalikan format JSON valid: ${rawText.slice(0, 150)}`);
-      }
-
-      const parsed = JSON.parse(cleanedJson);
-
-      const parsedPhotoBox = Array.isArray(parsed.photo_box) && parsed.photo_box.length === 4
-        ? parsed.photo_box.map((n) => Math.max(0, Math.min(1000, parseInt(n, 10) || 0)))
-        : null;
-
-      const parsedFaceBox = Array.isArray(parsed.face_box) && parsed.face_box.length === 4
-        ? parsed.face_box.map((n) => Math.max(0, Math.min(1000, parseInt(n, 10) || 0)))
-        : null;
-
-      const parsedContactBoxes = Array.isArray(parsed.contact_boxes)
-        ? parsed.contact_boxes
-            .filter((b) => Array.isArray(b) && b.length === 4)
-            .map((b) => b.map((n) => Math.max(0, Math.min(1000, parseInt(n, 10) || 0))))
-        : [];
-
-      const result = {
-        full_name: (parsed.full_name || 'Pelamar Kerja').trim(),
-        headline: (parsed.headline || 'Pencari Kerja Aktif').trim(),
-        category: matchStandardTalentCategory(parsed.category),
-        availability: ['fulltime', 'freelance', 'parttime', 'remote'].includes(parsed.availability)
-          ? parsed.availability
-          : 'fulltime',
-        experience_years: typeof parsed.experience_years === 'number' ? parsed.experience_years : parseInt(parsed.experience_years || '0', 10) || 0,
-        expected_salary: 0, // Dikosongkan untuk user yang ditambahkan admin tanpa akun
-        rate_type: ['monthly', 'hourly', 'project'].includes(parsed.rate_type) ? parsed.rate_type : 'monthly',
-        domicile_city: cleanDomicileCity(parsed.domicile_city),
-        whatsapp_number: (parsed.whatsapp_number || '').trim(),
-        email: (parsed.email || '').trim(),
-        bio: (parsed.bio || '').trim(),
-        skills: Array.isArray(parsed.skills) && parsed.skills.length > 0 ? parsed.skills : ['Komunikasi', 'Kerja Tim', 'Disiplin'],
-        educations: Array.isArray(parsed.educations) ? parsed.educations : [],
-        experiences: Array.isArray(parsed.experiences) ? parsed.experiences : [],
-        portfolio_url: (parsed.portfolio_url || '').trim(),
-        badge: ['TOP TALENT', 'SIAP KERJA', 'FREELANCER', 'TERVERIFIKASI'].includes(parsed.badge) ? parsed.badge : 'SIAP KERJA',
-        photo_box: parsedPhotoBox,
-        face_box: parsedFaceBox,
-        contact_boxes: parsedContactBoxes,
-        raw_image_url: imageBase64 ? imageBase64 : '',
-        photo_url: '', // Akan diisi pas foto hasil crop di frontend / canvas
-        gender: parsed.gender && /^(pria|male|laki)/i.test(String(parsed.gender).trim()) ? 'male' : 'female',
-        photo_rotation: [0, 90, 180, 270].includes(parseInt(parsed.photo_rotation, 10)) ? parseInt(parsed.photo_rotation, 10) : 0,
-        photo_quality: parsed.photo_quality === 'blurry' ? 'blurry' : 'hd',
-        ai_notes: (parsed.ai_notes || 'Biodata diekstrak secara otomatis oleh Agen AI Gemini 3.8 LOXER (Kontak terproteksi privasi)').trim(),
-        confidence_score: typeof parsed.confidence_score === 'number' ? parsed.confidence_score : 92,
-        extracted_at: new Date().toISOString(),
-        ai_model_used: model,
-      };
-
-        aiCvCircuitBreaker.recordSuccess();
-        return result;
-      } catch (err) {
-        clearTimeout(timeout);
-        lastError = err;
-        console.warn(`[smartCvExtractorService] Percobaan model ${model} (ke-${attempt + 1}) gagal:`, err.message);
-        if (attempt >= maxRetries) {
-          break;
-        }
-      }
-    }
-  }
-
-  aiCvCircuitBreaker.recordFailure(lastError || new Error('Gagal mengekstrak biodata CV dari berkas.'));
-  throw lastError || new Error('Gagal mengekstrak biodata CV dari berkas.');
+  return {
+    full_name: (parsed.full_name || 'Pelamar Kerja').trim(),
+    headline: (parsed.headline || 'Pencari Kerja Aktif').trim(),
+    category: matchStandardTalentCategory(parsed.category),
+    availability: ['fulltime', 'freelance', 'parttime', 'remote'].includes(parsed.availability)
+      ? parsed.availability
+      : 'fulltime',
+    experience_years: typeof parsed.experience_years === 'number' ? parsed.experience_years : parseInt(parsed.experience_years || '0', 10) || 0,
+    expected_salary: 0, // Dikosongkan untuk user yang ditambahkan admin tanpa akun
+    rate_type: ['monthly', 'hourly', 'project'].includes(parsed.rate_type) ? parsed.rate_type : 'monthly',
+    domicile_city: cleanDomicileCity(parsed.domicile_city),
+    whatsapp_number: (parsed.whatsapp_number || '').trim(),
+    email: (parsed.email || '').trim(),
+    bio: (parsed.bio || '').trim(),
+    skills: Array.isArray(parsed.skills) && parsed.skills.length > 0 ? parsed.skills : ['Komunikasi', 'Kerja Tim', 'Disiplin'],
+    educations: Array.isArray(parsed.educations) ? parsed.educations : [],
+    experiences: Array.isArray(parsed.experiences) ? parsed.experiences : [],
+    portfolio_url: (parsed.portfolio_url || '').trim(),
+    badge: ['TOP TALENT', 'SIAP KERJA', 'FREELANCER', 'TERVERIFIKASI'].includes(parsed.badge) ? parsed.badge : 'SIAP KERJA',
+    photo_box: parsedPhotoBox,
+    face_box: parsedFaceBox,
+    contact_boxes: parsedContactBoxes,
+    raw_image_url: imageBase64 ? imageBase64 : '',
+    photo_url: '', // Akan diisi pas foto hasil crop di frontend / canvas
+    gender: parsed.gender && /^(pria|male|laki)/i.test(String(parsed.gender).trim()) ? 'male' : 'female',
+    photo_rotation: [0, 90, 180, 270].includes(parseInt(parsed.photo_rotation, 10)) ? parseInt(parsed.photo_rotation, 10) : 0,
+    photo_quality: parsed.photo_quality === 'blurry' ? 'blurry' : 'hd',
+    ai_notes: (parsed.ai_notes || 'Biodata diekstrak secara otomatis oleh Agen AI Gemini 3.8 LOXER (Kontak terproteksi privasi)').trim(),
+    confidence_score: typeof parsed.confidence_score === 'number' ? parsed.confidence_score : 92,
+    extracted_at: new Date().toISOString(),
+    ai_model_used: model,
+  };
 }

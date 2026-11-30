@@ -548,6 +548,96 @@ async function runTests() {
     console.log('OK: BUG-014 regression checks passed');
   }
 
+  // BUG-017: AI 9Router must not retry permanent 4xx errors and must block SSRF URL fetches
+  {
+    const requestCounts = new Map();
+    let ssrfHit = false;
+    const mockSrv = http.createServer((req, res) => {
+      if (req.url === '/ssrf-probe') {
+        ssrfHit = true;
+        res.statusCode = 200;
+        res.end('SECRET_LOCAL_DATA');
+        return;
+      }
+      let raw = '';
+      req.on('data', (c) => {
+        raw += c;
+      });
+      req.on('end', () => {
+        try {
+          const parsed = JSON.parse(raw || '{}');
+          const m = parsed.model || 'unknown';
+          requestCounts.set(m, (requestCounts.get(m) || 0) + 1);
+        } catch {
+          // ignore
+        }
+        res.statusCode = 404;
+        res.setHeader('Content-Type', 'application/json');
+        res.end(JSON.stringify({ error: { message: 'model_not_found' } }));
+      });
+    });
+    await new Promise((r) => mockSrv.listen(0, '127.0.0.1', r));
+    const mockPort = mockSrv.address().port;
+
+    const prevRouterUrl = process.env.ROUTER_BASE_URL;
+    const prevRouterKey = process.env.ROUTER_API_KEY;
+    try {
+      process.env.ROUTER_BASE_URL = `http://127.0.0.1:${mockPort}/v1`;
+      process.env.ROUTER_API_KEY = 'test-key-for-mock';
+
+      const { sanitizeApplicationUrl, extractSmartJobAd, aiJobCircuitBreaker } = await import('../services/smartJobExtractorService.js');
+      assert.strictEqual(
+        sanitizeApplicationUrl('http://169.254.169.254/latest/meta-data/'),
+        '',
+        'BUG-017c: Metadata IP 169.254.x must be blocked'
+      );
+      assert.strictEqual(
+        sanitizeApplicationUrl('http://172.16.0.10/internal'),
+        '',
+        'BUG-017d: Private 172.16-31 RFC1918 IP must be blocked'
+      );
+
+      const { extractSmartCv, aiCvCircuitBreaker } = await import('../services/smartCvExtractorService.js');
+      aiCvCircuitBreaker.recordSuccess();
+      await assert.rejects(
+        () =>
+          extractSmartCv({
+            cvText: 'Nama: Budi',
+            imageBase64: `http://127.0.0.1:${mockPort}/ssrf-probe`,
+          }),
+        /404|model|9Router|gagal|Gagal/i
+      );
+
+      assert.strictEqual(ssrfHit, false, 'BUG-017b: extractSmartCv must not fetch loopback SSRF image URLs');
+      for (const [modelName, count] of requestCounts.entries()) {
+        assert.strictEqual(
+          count,
+          1,
+          `BUG-017a: Model ${modelName} retried ${count}x on HTTP 404 (expected 1)`
+        );
+      }
+
+      requestCounts.clear();
+      aiJobCircuitBreaker.recordSuccess();
+      await assert.rejects(
+        () =>
+          extractSmartJobAd({
+            postUrl: `http://127.0.0.1:${mockPort}/ssrf-probe`,
+            postText: 'Lowongan Test',
+          }),
+        /404|model|9Router|gagal|Gagal/i
+      );
+      assert.strictEqual(ssrfHit, false, 'BUG-017e: extractSmartJobAd must not fetch loopback SSRF postUrl');
+    } finally {
+      if (prevRouterUrl === undefined) delete process.env.ROUTER_BASE_URL;
+      else process.env.ROUTER_BASE_URL = prevRouterUrl;
+      if (prevRouterKey === undefined) delete process.env.ROUTER_API_KEY;
+      else process.env.ROUTER_API_KEY = prevRouterKey;
+      await new Promise((r) => mockSrv.close(r));
+    }
+    console.log('OK: BUG-017 regression checks passed');
+  }
+
   closeLocalDb();
   console.log('All security regression checks passed.');
 }
