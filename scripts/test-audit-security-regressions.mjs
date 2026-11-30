@@ -311,6 +311,79 @@ async function runTests() {
     console.log('OK: BUG-004 regression checks passed');
   }
 
+  // BUG-006: /api/system/settings admin auth & cache invalidation
+  {
+    const { createLocalDbMiddleware } = await import('../server/localApiHandler.js');
+    const db = getLocalDb();
+    const mw = createLocalDbMiddleware({ VITE_USE_LOCAL_DB: 'true' });
+    const { server, baseUrl } = await createMiddlewareServer(mw);
+    try {
+      const unauthSetRes = await fetch(`${baseUrl}/api/system/settings`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ maintenanceMode: true }),
+      });
+      assert.strictEqual(
+        unauthSetRes.status,
+        401,
+        `BUG-006a: Unauthenticated POST /api/system/settings must return 401 (got ${unauthSetRes.status})`
+      );
+
+      const userEmail = `settings_nonadmin_${Date.now()}@example.com`;
+      const sRes = await fetch(`${baseUrl}/api/local/auth/signup`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email: userEmail, password: 'Password123!', role: 'seeker' }),
+      });
+      const sData = await sRes.json();
+      const nonAdminTok = sData.data?.session?.access_token;
+      const nonAdminSetRes = await fetch(`${baseUrl}/api/system/settings`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${nonAdminTok}` },
+        body: JSON.stringify({ maintenanceMode: true }),
+      });
+      assert.strictEqual(
+        nonAdminSetRes.status,
+        403,
+        `BUG-006b: Non-admin POST /api/system/settings must return 403 (got ${nonAdminSetRes.status})`
+      );
+
+      const adminToken = 'local-admin-vrintex-regression';
+      const origSettingsRow = db.prepare("SELECT value FROM system_settings WHERE key = 'global_config'").get();
+      const markerKey = `auditMarker_${Date.now()}`;
+      const baseSettings = origSettingsRow?.value ? JSON.parse(origSettingsRow.value) : {};
+      const adminSaveRes = await fetch(`${baseUrl}/api/system/settings`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminToken}` },
+        body: JSON.stringify({ ...baseSettings, [markerKey]: 'fresh_val' }),
+      });
+      assert.strictEqual(adminSaveRes.status, 200, 'BUG-006c setup: admin save settings returned 200');
+      const getAfterSave = await fetch(`${baseUrl}/api/system/settings`);
+      const afterPayload = await getAfterSave.json();
+      assert.strictEqual(
+        afterPayload.settings?.[markerKey],
+        'fresh_val',
+        'BUG-006c: Admin POST /api/system/settings persists and is readable via GET /api/system/settings'
+      );
+      const settingsAudit = db
+        .prepare("SELECT id, admin_id, admin_email FROM audit_logs WHERE action = 'update_system_settings' ORDER BY created_at DESC LIMIT 1")
+        .get();
+      assert.ok(
+        settingsAudit && settingsAudit.admin_id && settingsAudit.admin_id !== 'admin',
+        `BUG-006c: audit_logs records real callerId (got ${settingsAudit?.admin_id})`
+      );
+      if (origSettingsRow?.value) {
+        db.prepare("UPDATE system_settings SET value = ? WHERE key = 'global_config'").run(origSettingsRow.value);
+      }
+      if (settingsAudit) {
+        db.prepare('DELETE FROM audit_logs WHERE id = ?').run(settingsAudit.id);
+      }
+    } finally {
+      await new Promise((r) => server.close(r));
+    }
+    console.log('OK: BUG-006 regression checks passed');
+  }
+
   closeLocalDb();
   console.log('All security regression checks passed.');
 }

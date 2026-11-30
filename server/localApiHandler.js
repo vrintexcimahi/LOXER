@@ -5806,6 +5806,11 @@ async function handleGetSystemSettings(req, res) {
 async function handleSaveSystemSettings(req, res) {
   try {
     const adminCheck = verifyAdminRequest(req);
+    if (!adminCheck.ok) {
+      return sendJson(res, adminCheck.status, { ok: false, message: adminCheck.message });
+    }
+    const actorId = adminCheck.callerId || 'admin';
+    const actorEmail = adminCheck.callerMeta?.email || 'admin@loxer.app';
     const body = await parseJsonBody(req);
     if (!body || typeof body !== 'object') {
       return sendJson(res, 400, { ok: false, message: 'Data konfigurasi tidak valid.' });
@@ -5825,7 +5830,7 @@ async function handleSaveSystemSettings(req, res) {
             crypto.randomUUID(),
             prev.value,
             'Snapshot sebelum pembaruan konfigurasi',
-            adminCheck?.admin?.email || 'admin@loxer.app',
+            actorEmail,
             prev.updated_at || now,
           ]
         );
@@ -5841,6 +5846,9 @@ async function handleSaveSystemSettings(req, res) {
        ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`,
       [valueStr, now]
     );
+    if (jobSearchCache && typeof jobSearchCache.clear === 'function') {
+      jobSearchCache.clear();
+    }
 
     // 3. Save new revision snapshot
     try {
@@ -5851,7 +5859,7 @@ async function handleSaveSystemSettings(req, res) {
           crypto.randomUUID(),
           valueStr,
           'Pembaruan konfigurasi aktif',
-          adminCheck?.admin?.email || 'admin@loxer.app',
+          actorEmail,
           now,
         ]
       );
@@ -5865,8 +5873,8 @@ async function handleSaveSystemSettings(req, res) {
          VALUES (?, ?, ?, 'update_system_settings', 'system_settings', 'global_config', ?, ?)`,
         [
           crypto.randomUUID(),
-          adminCheck?.admin?.id || 'admin',
-          adminCheck?.admin?.email || 'admin@loxer.app',
+          actorId,
+          actorEmail,
           JSON.stringify({ updated_at: now }),
           now,
         ]
@@ -5912,6 +5920,8 @@ async function handleRollbackSystemSettings(req, res) {
     if (!adminCheck.ok) {
       return sendJson(res, adminCheck.status, { ok: false, message: adminCheck.message });
     }
+    const actorId = adminCheck.callerId || 'admin';
+    const actorEmail = adminCheck.callerMeta?.email || 'admin@loxer.app';
     const body = await parseJsonBody(req);
     const revisionId = body?.revision_id;
     if (!revisionId) {
@@ -5933,6 +5943,9 @@ async function handleRollbackSystemSettings(req, res) {
        ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`,
       [revRow.value, now]
     );
+    if (jobSearchCache && typeof jobSearchCache.clear === 'function') {
+      jobSearchCache.clear();
+    }
 
     // Record rollback action in revisions
     try {
@@ -5943,7 +5956,7 @@ async function handleRollbackSystemSettings(req, res) {
           crypto.randomUUID(),
           revRow.value,
           `Rollback ke snapshot tanggal ${revRow.created_at}`,
-          adminCheck?.admin?.email || 'admin@loxer.app',
+          actorEmail,
           now,
         ]
       );
@@ -5958,8 +5971,8 @@ async function handleRollbackSystemSettings(req, res) {
          VALUES (?, ?, ?, 'rollback_system_settings', 'system_settings', 'global_config', ?, ?)`,
         [
           crypto.randomUUID(),
-          adminCheck?.admin?.id || 'admin',
-          adminCheck?.admin?.email || 'admin@loxer.app',
+          actorId,
+          actorEmail,
           JSON.stringify({ restored_from_revision: revisionId, target_date: revRow.created_at }),
           now,
         ]
