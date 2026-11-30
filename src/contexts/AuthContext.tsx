@@ -555,7 +555,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return { error: error as Error | null };
   }
 
-  async function signInWithGoogle(options?: { role?: UserRole; fullName?: string; phone?: string; email?: string; mode?: 'login' | 'register'; avatarUrl?: string }) {
+  async function signInWithGoogle(options?: { role?: UserRole; fullName?: string; phone?: string; email?: string; mode?: 'login' | 'register'; avatarUrl?: string; accessToken?: string; idToken?: string }) {
     if (!supabase) return { error: new Error('Supabase belum dikonfigurasi. Isi VITE_SUPABASE_URL dan VITE_SUPABASE_ANON_KEY.') };
 
     const intent: OAuthSignupIntent = {
@@ -573,6 +573,15 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       provider: 'google',
       options: {
         redirectTo: window.location.origin,
+        queryParams: {
+          ...(options?.accessToken ? { access_token: options.accessToken } : {}),
+          ...(options?.idToken ? { id_token: options.idToken } : {}),
+          role: intent.role,
+          fullName: intent.fullName,
+          phone: intent.phone,
+          avatarUrl: intent.avatarUrl || '',
+          mode: intent.mode,
+        },
       },
     });
 

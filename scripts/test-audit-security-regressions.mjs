@@ -276,6 +276,41 @@ async function runTests() {
     console.log('OK: BUG-003 regression checks passed');
   }
 
+  // BUG-004, BUG-006, BUG-007, BUG-008: Google OAuth forgery, System Settings auth & cache, execSync RCE, Void-Stale ReferenceError
+  {
+    const { createLocalDbMiddleware } = await import('../server/localApiHandler.js');
+    const db = getLocalDb();
+    const mw = createLocalDbMiddleware({ VITE_USE_LOCAL_DB: 'true' });
+    const { server, baseUrl } = await createMiddlewareServer(mw);
+    try {
+      // BUG-004a: /api/local/auth/google without token must fail closed (400/401)
+      const gNoTok = await fetch(`${baseUrl}/api/local/auth/google`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email: 'admin@loxer.app', role: 'employer' }),
+      });
+      assert.ok(
+        gNoTok.status === 400 || gNoTok.status === 401,
+        `BUG-004a: Google auth without verified token must fail closed (got ${gNoTok.status})`
+      );
+
+      // BUG-004b: Forged Google id_token must fail closed
+      const gFakeTok = await fetch(`${baseUrl}/api/local/auth/google`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email: 'victim@example.com', id_token: 'invalid.fake.jwt' }),
+      });
+      assert.strictEqual(
+        gFakeTok.status,
+        401,
+        `BUG-004b: Google auth with invalid id_token must return 401 (got ${gFakeTok.status})`
+      );
+    } finally {
+      await new Promise((r) => server.close(r));
+    }
+    console.log('OK: BUG-004 regression checks passed');
+  }
+
   closeLocalDb();
   console.log('All security regression checks passed.');
 }

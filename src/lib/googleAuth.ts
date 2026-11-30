@@ -8,6 +8,7 @@ export interface GoogleUserProfile {
   name: string;
   picture?: string;
   sub?: string;
+  accessToken?: string;
 }
 
 declare global {
@@ -99,6 +100,7 @@ export function triggerNativeGoogleOAuth(
             name: userInfo.name || userInfo.email.split('@')[0],
             picture: userInfo.picture,
             sub: userInfo.sub,
+            accessToken: tokenResponse.access_token,
           });
         } catch (fetchErr) {
           onError(fetchErr instanceof Error ? fetchErr : new Error('Gagal mengambil data profil Google'));

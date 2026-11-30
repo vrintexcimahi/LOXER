@@ -426,8 +426,11 @@ export const localClient = {
 
     async signInWithOAuth(options?: { provider?: string; options?: { redirectTo?: string; queryParams?: Record<string, string> } }) {
       try {
-        void options;
-        const intentStr = typeof window !== 'undefined' ? localStorage.getItem('loxer_oauth_signup_intent') : null;
+        const qp = options?.options?.queryParams || {};
+        const intentStr =
+          typeof window !== 'undefined'
+            ? localStorage.getItem('loxer-oauth-signup-intent') || localStorage.getItem('loxer_oauth_signup_intent')
+            : null;
         let intent: Record<string, unknown> = {};
         if (intentStr) {
           try {
@@ -437,22 +440,32 @@ export const localClient = {
           }
         }
 
-        const email = typeof intent.email === 'string' && intent.email.trim() ? intent.email.trim() : 'pengguna.google@gmail.com';
-        const fullName = typeof intent.fullName === 'string' ? intent.fullName.trim() : '';
-        const phone = typeof intent.phone === 'string' ? intent.phone.trim() : '';
-        const role = intent.role === 'employer' ? 'employer' : 'seeker';
-        const avatarUrl = typeof intent.avatarUrl === 'string' ? intent.avatarUrl.trim() : '';
+        const accessToken = typeof qp.access_token === 'string' ? qp.access_token.trim() : '';
+        const idToken = typeof qp.id_token === 'string' ? qp.id_token.trim() : '';
+        if (!accessToken && !idToken) {
+          return {
+            data: { provider: null, url: null },
+            error: new Error('Token OAuth Google tidak tersedia. Login dibatalkan.'),
+          };
+        }
+
+        const fullName = typeof qp.fullName === 'string' ? qp.fullName.trim() : typeof intent.fullName === 'string' ? intent.fullName.trim() : '';
+        const phone = typeof qp.phone === 'string' ? qp.phone.trim() : typeof intent.phone === 'string' ? intent.phone.trim() : '';
+        const roleRaw = qp.role || intent.role;
+        const role = roleRaw === 'employer' ? 'employer' : roleRaw === 'freelancer' ? 'freelancer' : 'seeker';
+        const avatarUrl = typeof qp.avatarUrl === 'string' ? qp.avatarUrl.trim() : typeof intent.avatarUrl === 'string' ? intent.avatarUrl.trim() : '';
 
         const res = await fetch('/api/local/auth/google', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
-            email,
+            access_token: accessToken || undefined,
+            id_token: idToken || undefined,
             fullName,
             phone,
             role,
             avatarUrl,
-            mode: typeof intent.mode === 'string' ? intent.mode : 'login',
+            mode: typeof qp.mode === 'string' ? qp.mode : typeof intent.mode === 'string' ? intent.mode : 'login',
           }),
         });
 

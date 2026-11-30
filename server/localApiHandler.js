@@ -909,6 +909,51 @@ async function handleGetUser(req, res) {
   });
 }
 
+async function verifyGoogleOAuthToken({ idToken, accessToken }) {
+  const expectedClientId = (process.env.GOOGLE_CLIENT_ID || process.env.VITE_GOOGLE_CLIENT_ID || '').trim();
+
+  if (idToken) {
+    const res = await fetch(`https://oauth2.googleapis.com/tokeninfo?id_token=${encodeURIComponent(idToken)}`, {
+      signal: AbortSignal.timeout(8000),
+    });
+    if (!res.ok) return null;
+    const info = await res.json();
+    const emailVerified = info?.email_verified === true || info?.email_verified === 'true';
+    if (!info?.email || !emailVerified) return null;
+    if (expectedClientId && info.aud !== expectedClientId) return null;
+    return {
+      email: String(info.email).trim().toLowerCase(),
+      name: String(info.name || '').trim(),
+      picture: String(info.picture || '').trim(),
+    };
+  }
+
+  if (accessToken) {
+    const tiRes = await fetch(`https://www.googleapis.com/oauth2/v3/tokeninfo?access_token=${encodeURIComponent(accessToken)}`, {
+      signal: AbortSignal.timeout(8000),
+    });
+    if (!tiRes.ok) return null;
+    const ti = await tiRes.json();
+    if (Number(ti?.expires_in) <= 0) return null;
+    if (expectedClientId && ti?.aud !== expectedClientId && ti?.azp !== expectedClientId) return null;
+
+    const uiRes = await fetch('https://www.googleapis.com/oauth2/v3/userinfo', {
+      headers: { Authorization: `Bearer ${accessToken}`, Accept: 'application/json' },
+      signal: AbortSignal.timeout(8000),
+    });
+    if (!uiRes.ok) return null;
+    const ui = await uiRes.json();
+    if (!ui?.email || ui?.email_verified === false) return null;
+    return {
+      email: String(ui.email).trim().toLowerCase(),
+      name: String(ui.name || '').trim(),
+      picture: String(ui.picture || '').trim(),
+    };
+  }
+
+  return null;
+}
+
 async function handleGoogleAuth(req, res) {
   const clientIp = getClientIp(req) || '127.0.0.1';
   const rateCheck = googleAuthRateLimiter.check(clientIp);
@@ -923,15 +968,32 @@ async function handleGoogleAuth(req, res) {
   }
 
   const body = await parseJsonBody(req);
-  const email = String(body.email || '').trim().toLowerCase();
-  const fullName = String(body.fullName || body.name || '').trim();
-  const phone = String(body.phone || '').trim();
-  const role = body.role === 'employer' ? 'employer' : (body.role === 'freelancer' ? 'freelancer' : 'seeker');
-  const avatarUrl = body.avatarUrl || 'https://lh3.googleusercontent.com/a/default-user';
-
-  if (!email || !email.includes('@')) {
-    return sendJson(res, 400, { error: { message: 'Email Google yang valid wajib diisi.' } });
+  const idToken = String(body.id_token || body.idToken || body.credential || '').trim();
+  const oauthAccessToken = String(body.access_token || body.accessToken || '').trim();
+  if (!idToken && !oauthAccessToken) {
+    return sendJson(res, 401, { error: { message: 'Token autentikasi Google terverifikasi wajib disertakan.' } });
   }
+
+  let verifiedProfile = null;
+  try {
+    verifiedProfile = await verifyGoogleOAuthToken({ idToken, accessToken: oauthAccessToken });
+  } catch {
+    verifiedProfile = null;
+  }
+
+  if (!verifiedProfile?.email || !verifiedProfile.email.includes('@')) {
+    return sendJson(res, 401, { error: { message: 'Token autentikasi Google tidak valid atau gagal diverifikasi.' } });
+  }
+
+  const email = verifiedProfile.email;
+  if (isAllowedAdminEmail(email)) {
+    return sendJson(res, 403, { error: { message: 'Akun administrator wajib masuk melalui portal login kata sandi.' } });
+  }
+
+  const fullName = verifiedProfile.name || String(body.fullName || body.name || '').trim();
+  const phone = String(body.phone || '').trim();
+  const requestedRole = body.role === 'employer' ? 'employer' : (body.role === 'freelancer' ? 'freelancer' : 'seeker');
+  const avatarUrl = verifiedProfile.picture || String(body.avatarUrl || '').trim() || 'https://lh3.googleusercontent.com/a/default-user';
 
   let user = queryOne('SELECT * FROM users WHERE email = ?', [email]);
   const now = new Date().toISOString();
@@ -949,17 +1011,17 @@ async function handleGoogleAuth(req, res) {
     execute('INSERT INTO users_meta (id, email, role, created_at, is_banned) VALUES (?, ?, ?, ?, 0)', [
       userId,
       email,
-      role,
+      requestedRole,
       now,
     ]);
 
     const resolvedName = fullName || email.split('@')[0].replace(/[._]/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
-    if (role === 'seeker' || role === 'freelancer') {
+    if (requestedRole === 'seeker' || requestedRole === 'freelancer') {
       execute(
         'INSERT INTO seeker_profiles (id, user_id, full_name, phone, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)',
         [crypto.randomUUID(), userId, resolvedName, phone, now, now]
       );
-    } else if (role === 'employer') {
+    } else if (requestedRole === 'employer') {
       execute(
         'INSERT INTO companies (id, user_id, name, created_at, updated_at) VALUES (?, ?, ?, ?, ?)',
         [crypto.randomUUID(), userId, resolvedName, now, now]
@@ -971,34 +1033,13 @@ async function handleGoogleAuth(req, res) {
     if (meta?.is_banned) {
       return sendJson(res, 403, { error: { message: 'Akun Anda telah disuspend oleh administrator.' } });
     }
-
-    if (body.role && (body.role === 'employer' || body.role === 'seeker' || body.role === 'freelancer')) {
-      const targetRole = body.role;
-      execute('UPDATE users_meta SET role = ? WHERE id = ?', [targetRole, userId]);
-
-      const resolvedName = fullName || user.email.split('@')[0].replace(/[._]/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
-      if (targetRole === 'employer') {
-        const comp = queryOne('SELECT id FROM companies WHERE user_id = ?', [userId]);
-        if (!comp) {
-          execute(
-            'INSERT INTO companies (id, user_id, name, created_at, updated_at) VALUES (?, ?, ?, ?, ?)',
-            [crypto.randomUUID(), userId, resolvedName, now, now]
-          );
-        }
-      } else if (targetRole === 'seeker' || targetRole === 'freelancer') {
-        const prof = queryOne('SELECT id FROM seeker_profiles WHERE user_id = ?', [userId]);
-        if (!prof) {
-          execute(
-            'INSERT INTO seeker_profiles (id, user_id, full_name, phone, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)',
-            [crypto.randomUUID(), userId, resolvedName, phone, now, now]
-          );
-        }
-      }
+    if (meta?.role === 'admin' || meta?.role === 'superadmin') {
+      return sendJson(res, 403, { error: { message: 'Akun administrator wajib masuk melalui portal login kata sandi.' } });
     }
   }
 
   const meta = queryOne('SELECT * FROM users_meta WHERE id = ?', [userId]);
-  const userRole = meta?.role || role;
+  const userRole = meta?.role || requestedRole;
   const userObj = {
     id: userId,
     email,
