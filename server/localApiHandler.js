@@ -4964,8 +4964,8 @@ async function handleVoidStaleApplications(req, res) {
        VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
       [
         crypto.randomUUID(),
-        callerId,
-        callerMeta?.email || '',
+        auth.callerId || 'admin',
+        auth.callerMeta?.email || auth.callerEmail || '',
         'void_stale_applications',
         'applications',
         'bulk',

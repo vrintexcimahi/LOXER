@@ -384,6 +384,73 @@ async function runTests() {
     console.log('OK: BUG-006 regression checks passed');
   }
 
+  // BUG-008: handleVoidStaleApplications non-dry-run must write audit_logs entry (no ReferenceError on callerId)
+  {
+    const { createLocalDbMiddleware } = await import('../server/localApiHandler.js');
+    const db = getLocalDb();
+    const mw = createLocalDbMiddleware({ VITE_USE_LOCAL_DB: 'true' });
+    const { server, baseUrl } = await createMiddlewareServer(mw);
+    try {
+      let staleJob = db.prepare('SELECT id FROM job_listings LIMIT 1').get();
+      let createdTempJobId = null;
+      let createdTempCompId = null;
+      if (!staleJob) {
+        const comp = db.prepare('SELECT id FROM companies LIMIT 1').get();
+        let compId = comp?.id;
+        if (!compId) {
+          const anyUser = db.prepare('SELECT id FROM users LIMIT 1').get();
+          createdTempCompId = `comp_stale_${Date.now()}`;
+          db.prepare('INSERT INTO companies (id, user_id, name, created_at, updated_at) VALUES (?, ?, ?, ?, ?)').run(
+            createdTempCompId,
+            anyUser.id,
+            'Stale Test Comp',
+            new Date().toISOString(),
+            new Date().toISOString()
+          );
+          compId = createdTempCompId;
+        }
+        createdTempJobId = `job_stale_${Date.now()}`;
+        db.prepare(
+          "INSERT INTO job_listings (id, company_id, title, category, location_city, status, created_at) VALUES (?, ?, 'Stale Pos', 'IT', 'Bandung', 'active', ?)"
+        ).run(createdTempJobId, compId, new Date().toISOString());
+        staleJob = { id: createdTempJobId };
+      }
+      const staleAppId = `stale_app_${Date.now()}`;
+      const staleSeeker = db.prepare('SELECT id FROM seeker_profiles LIMIT 1').get();
+      db.prepare(
+        "INSERT INTO applications (id, job_id, seeker_id, status, applied_at) VALUES (?, ?, ?, 'applied', '2020-01-01T00:00:00.000Z')"
+      ).run(staleAppId, staleJob.id, staleSeeker?.id || null);
+      try {
+        const voidRes = await fetch(`${baseUrl}/api/admin/applications/void-stale`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: 'Bearer local-admin-vrintex-regression',
+          },
+          body: JSON.stringify({ days_threshold: 30, dry_run: false }),
+        });
+        assert.strictEqual(voidRes.status, 200, 'BUG-008 setup: void-stale returns 200');
+        const auditEntry = db
+          .prepare("SELECT id, detail FROM audit_logs WHERE action = 'void_stale_applications' ORDER BY created_at DESC LIMIT 1")
+          .get();
+        assert.ok(
+          auditEntry && auditEntry.detail.includes(staleAppId),
+          'BUG-008: Non-dry-run void-stale must write audit_logs entry without ReferenceError'
+        );
+        if (auditEntry) {
+          db.prepare('DELETE FROM audit_logs WHERE id = ?').run(auditEntry.id);
+        }
+      } finally {
+        db.prepare('DELETE FROM applications WHERE id = ?').run(staleAppId);
+        if (createdTempJobId) db.prepare('DELETE FROM job_listings WHERE id = ?').run(createdTempJobId);
+        if (createdTempCompId) db.prepare('DELETE FROM companies WHERE id = ?').run(createdTempCompId);
+      }
+    } finally {
+      await new Promise((r) => server.close(r));
+    }
+    console.log('OK: BUG-008 regression checks passed');
+  }
+
   closeLocalDb();
   console.log('All security regression checks passed.');
 }
