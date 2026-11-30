@@ -204,7 +204,7 @@ async function testAuditFixes() {
     if (!seeker) {
       tempSeekerId = 'skr_test_' + Date.now();
       execute("INSERT INTO seeker_profiles (id, full_name, created_at) VALUES (?, 'Test Seeker', datetime('now'))", [tempSeekerId]);
-      seeker = { id: tempSeekerId };
+      seeker = { id: tempSeekerId, user_id: null };
     }
 
     let testAppId = null;
@@ -275,7 +275,7 @@ async function testAuditFixes() {
       const testPostId = 'test_post_' + Date.now();
       execute(
         "INSERT INTO talent_marketplace_posts (id, seeker_id, user_id, headline, bio, availability) VALUES (?, ?, ?, 'Fullstack Dev', 'Test Bio Summary', 'freelance')",
-        [testPostId, seeker.id, seeker.user_id]
+        [testPostId, seeker.id, seeker.user_id ?? null]
       );
       const postRow = queryOne("SELECT bio, availability FROM talent_marketplace_posts WHERE id = ?", [testPostId]);
       assert(postRow?.bio === 'Test Bio Summary' && postRow?.availability === 'freelance', '14. Talent Marketplace bio & availability columns');
