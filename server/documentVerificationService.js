@@ -187,6 +187,25 @@ export function getApplicantDocumentsData(db, userId) {
   };
 }
 
+function resolvePrivateDocumentPath(storageKey) {
+  const key = String(storageKey || '').trim();
+  if (!key || key.includes('\0') || key.includes('..') || key.includes('/') || key.includes('\\')) {
+    const error = new Error('Akses ditolak: Kunci penyimpanan dokumen tidak valid.');
+    error.status = 403;
+    throw error;
+  }
+  const rootWithSep = PRIVATE_DOCUMENTS_DIR.endsWith(path.sep)
+    ? PRIVATE_DOCUMENTS_DIR
+    : `${PRIVATE_DOCUMENTS_DIR}${path.sep}`;
+  const resolved = path.resolve(PRIVATE_DOCUMENTS_DIR, key);
+  if (!resolved.startsWith(rootWithSep)) {
+    const error = new Error('Akses ditolak: Path dokumen berada di luar direktori penyimpanan privat.');
+    error.status = 403;
+    throw error;
+  }
+  return resolved;
+}
+
 /**
  * Handle document upload / replacement for applicant
  */
@@ -195,6 +214,11 @@ export function saveApplicantDocument(db, userId, payload) {
 
   if (!document_type || !file_name || !mime_type || !base64) {
     throw new Error('Data unggahan tidak lengkap (tipe, nama file, mime, dan konten wajib ada).');
+  }
+
+  const cleanDocumentType = String(document_type).trim().toLowerCase();
+  if (!/^[a-z0-9_-]{1,40}$/.test(cleanDocumentType)) {
+    throw new Error('Tipe dokumen (document_type) tidak valid.');
   }
 
   const cleanMime = String(mime_type).toLowerCase().trim();
@@ -207,7 +231,7 @@ export function saveApplicantDocument(db, userId, payload) {
     SELECT * FROM document_requirements
     WHERE document_type = ? AND is_active = 1 AND job_id IS NULL
     LIMIT 1
-  `).get(document_type);
+  `).get(cleanDocumentType);
 
   const maxSize = reqConfig ? reqConfig.maximum_file_size : MAX_DOCUMENT_FILE_SIZE;
 
@@ -232,10 +256,11 @@ export function saveApplicantDocument(db, userId, payload) {
   }
 
   const checksum = crypto.createHash('sha256').update(buffer).digest('hex');
-  const ext = MIME_EXTENSIONS[cleanMime] || path.extname(file_name) || '.bin';
+  const ext = (MIME_EXTENSIONS[cleanMime] || '.bin').replace(/[^a-z0-9.]/gi, '');
   const cleanOriginalName = sanitizeFilename(file_name);
-  const storageKey = `${userId}_${document_type}_${crypto.randomBytes(16).toString('hex')}${ext}`;
-  const filePath = path.join(PRIVATE_DOCUMENTS_DIR, storageKey);
+  const cleanUserKey = String(userId || 'user').replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 64) || 'user';
+  const storageKey = `${cleanUserKey}_${cleanDocumentType}_${crypto.randomBytes(16).toString('hex')}${ext}`;
+  const filePath = resolvePrivateDocumentPath(storageKey);
 
   // Write file to private storage
   fs.writeFileSync(filePath, buffer, { mode: 0o600 });
@@ -250,7 +275,7 @@ export function saveApplicantDocument(db, userId, payload) {
       SELECT id, version_number, verification_status, storage_key
       FROM applicant_documents
       WHERE applicant_user_id = ? AND document_type = ? AND deleted_at IS NULL
-    `).get(userId, document_type);
+    `).get(userId, cleanDocumentType);
 
     const docId = existing ? existing.id : crypto.randomUUID();
     const newVersion = existing ? existing.version_number + 1 : 1;
@@ -292,7 +317,7 @@ export function saveApplicantDocument(db, userId, payload) {
       `).run(
         docId,
         userId,
-        document_type,
+        cleanDocumentType,
         cleanOriginalName,
         storageKey,
         cleanMime,
@@ -323,7 +348,7 @@ export function saveApplicantDocument(db, userId, payload) {
     );
 
     // Notify Applicant
-    const docLabel = DOCUMENT_TYPE_LABELS[document_type] || document_type;
+    const docLabel = DOCUMENT_TYPE_LABELS[cleanDocumentType] || cleanDocumentType;
     db.prepare(`
       INSERT INTO notifications (id, user_id, type, title, message, metadata, created_at)
       VALUES (?, ?, 'document_uploaded', ?, ?, ?, ?)
@@ -332,7 +357,7 @@ export function saveApplicantDocument(db, userId, payload) {
       userId,
       'Dokumen Berhasil Diunggah',
       `Dokumen ${docLabel} (v${newVersion}) berhasil diunggah dan masuk antrean verifikasi tim LOXER.`,
-      JSON.stringify({ link: '/seeker/profile', document_type, version: newVersion }),
+      JSON.stringify({ link: '/seeker/profile', document_type: cleanDocumentType, version: newVersion }),
       now
     );
 
@@ -381,7 +406,7 @@ export function getAuthorizedDocumentFile(db, documentId, callerUser, isAdmin = 
     throw error;
   }
 
-  const filePath = path.join(PRIVATE_DOCUMENTS_DIR, doc.storage_key);
+  const filePath = resolvePrivateDocumentPath(doc.storage_key);
   if (!fs.existsSync(filePath)) {
     const error = new Error('Berkas fisik dokumen tidak ditemukan di penyimpanan server.');
     error.status = 404;

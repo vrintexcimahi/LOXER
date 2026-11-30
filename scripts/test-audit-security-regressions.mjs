@@ -466,6 +466,54 @@ async function runTests() {
     console.log('OK: BUG-007 regression checks passed');
   }
 
+  // BUG-015 & BUG-016: Path traversal containment (path.sep) & document_type sanitization
+  {
+    const { deleteFile } = await import('../server/storageService.js');
+    const siblingDir = path.resolve(CWD, 'public', 'uploads_evil_sibling');
+    const siblingFile = path.join(siblingDir, 'keep-me.txt');
+    fs.mkdirSync(siblingDir, { recursive: true });
+    fs.writeFileSync(siblingFile, 'should not be deleted');
+    try {
+      const deleted = await deleteFile('/uploads/../uploads_evil_sibling/keep-me.txt');
+      assert.strictEqual(deleted, false, 'BUG-015a: deleteFile must reject sibling directory traversal');
+      assert.ok(fs.existsSync(siblingFile), 'BUG-015b: sibling directory file must remain intact');
+    } finally {
+      fs.rmSync(siblingDir, { recursive: true, force: true });
+    }
+
+    const { saveApplicantDocument, getAuthorizedDocumentFile } = await import('../server/documentVerificationService.js');
+    const db = getLocalDb();
+    const anyUser = db.prepare('SELECT id FROM users LIMIT 1').get();
+    const tinyPngB64 = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00]).toString('base64');
+    assert.throws(
+      () =>
+        saveApplicantDocument(db, anyUser.id, {
+          document_type: '../../../tmp/pwned',
+          file_name: 'test.png',
+          mime_type: 'image/png',
+          base64: tinyPngB64,
+        }),
+      /tidak valid|karakter|document_type/i,
+      'BUG-016a: saveApplicantDocument must reject path-traversal document_type'
+    );
+
+    const poisonedDocId = `doc_trav_${Date.now()}`;
+    db.prepare(
+      `INSERT INTO applicant_documents (id, applicant_user_id, document_type, original_filename, mime_type, file_size, storage_key, checksum, version_number, verification_status, uploaded_at)
+       VALUES (?, ?, 'ktp', 'package.json', 'application/json', 10, '../../package.json', 'abc', 1, 'pending', ?)`
+    ).run(poisonedDocId, anyUser.id, new Date().toISOString());
+    try {
+      assert.throws(
+        () => getAuthorizedDocumentFile(db, poisonedDocId, { id: anyUser.id }, false),
+        /Akses ditolak|traversal|tidak valid/i,
+        'BUG-016b: getAuthorizedDocumentFile must block storage_key path traversal'
+      );
+    } finally {
+      db.prepare('DELETE FROM applicant_documents WHERE id = ?').run(poisonedDocId);
+    }
+    console.log('OK: BUG-015 & BUG-016 regression checks passed');
+  }
+
   closeLocalDb();
   console.log('All security regression checks passed.');
 }
