@@ -318,10 +318,13 @@ export async function deleteFile(fileUrlOrKey) {
   // If local file path
   if (fileUrlOrKey.startsWith('/uploads/')) {
     const relativePath = fileUrlOrKey.replace(/^\/uploads\//, '');
+    const uploadsRootWithSep = PUBLIC_UPLOADS_DIR.endsWith(path.sep)
+      ? PUBLIC_UPLOADS_DIR
+      : `${PUBLIC_UPLOADS_DIR}${path.sep}`;
     const safePath = path.resolve(PUBLIC_UPLOADS_DIR, relativePath);
 
-    // Prevent path traversal
-    if (safePath.startsWith(PUBLIC_UPLOADS_DIR) && fs.existsSync(safePath)) {
+    // Prevent path traversal outside PUBLIC_UPLOADS_DIR
+    if (!relativePath.includes('\0') && !relativePath.includes('..') && safePath.startsWith(uploadsRootWithSep) && fs.existsSync(safePath)) {
       try {
         fs.unlinkSync(safePath);
         return true;

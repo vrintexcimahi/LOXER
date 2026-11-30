@@ -4000,8 +4000,11 @@ function handleStaticUploads(req, res) {
   const relativePath = pathname.replace(/^\/uploads\//, '');
 
   // Guard: prevent directory traversal
+  const uploadsRootWithSep = PUBLIC_UPLOADS_DIR.endsWith(path.sep)
+    ? PUBLIC_UPLOADS_DIR
+    : `${PUBLIC_UPLOADS_DIR}${path.sep}`;
   const safePath = path.resolve(PUBLIC_UPLOADS_DIR, relativePath);
-  if (!safePath.startsWith(PUBLIC_UPLOADS_DIR) || relativePath.includes('..')) {
+  if (relativePath.includes('\0') || relativePath.includes('..') || !safePath.startsWith(uploadsRootWithSep)) {
     return sendJson(res, 403, { message: 'Akses ditolak.' });
   }
 
