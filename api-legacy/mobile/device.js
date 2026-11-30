@@ -33,7 +33,7 @@ export default async function handler(req, res) {
   const pushToken = String(body.push_token || body.pushToken || '').trim();
   const appVersion = String(body.app_version || body.appVersion || '1.0.0').slice(0, 32);
   const tenant = body.tenant ? String(body.tenant).slice(0, 64) : null;
-  const userId = body.user_id ? String(body.user_id) : null;
+  const bearerToken = getBearerToken(req);
 
   if (!deviceId) {
     res.status(400).json({ error: { message: 'device_id wajib diisi' } });
@@ -46,12 +46,31 @@ export default async function handler(req, res) {
         auth: { persistSession: false, autoRefreshToken: false },
       });
 
+      let verifiedUserId = null;
+      if (bearerToken) {
+        const { data: authData, error: authError } = await supabase.auth.getUser(bearerToken);
+        if (!authError && authData?.user?.id) {
+          verifiedUserId = authData.user.id;
+        }
+      }
+
       const ip = getClientIp(req);
       const now = new Date().toISOString();
 
+      const { data: existing } = await supabase
+        .from('user_devices')
+        .select('id, user_id')
+        .eq('device_id', deviceId)
+        .maybeSingle();
+
+      if (existing && existing.user_id && existing.user_id !== verifiedUserId) {
+        res.status(403).json({ error: { message: 'Akses ditolak: Perangkat dimiliki pengguna lain.' } });
+        return;
+      }
+
       const deviceData = {
         device_id: deviceId,
-        user_id: userId,
+        user_id: verifiedUserId,
         platform: platform,
         app_version: appVersion,
         push_token: pushToken || null,
@@ -60,12 +79,6 @@ export default async function handler(req, res) {
         last_seen_at: now,
         updated_at: now
       };
-
-      const { data: existing } = await supabase
-        .from('user_devices')
-        .select('id')
-        .eq('device_id', deviceId)
-        .maybeSingle();
 
       if (existing) {
         await supabase

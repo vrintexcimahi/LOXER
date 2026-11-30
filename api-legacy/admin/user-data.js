@@ -66,8 +66,8 @@ export default async function handler(req, res) {
     const status = req.query?.status || 'all';
     const sort = req.query?.sort || 'last_active';
     const sortOrder = (req.query?.order || 'desc').toLowerCase() === 'asc';
-    const page = Number(req.query?.page || '1') || 1;
-    const pageSize = Number(req.query?.page_size || '20') || 20;
+    const page = Math.max(1, parseInt(req.query?.page || '1', 10) || 1);
+    const pageSize = Math.max(1, Math.min(200, parseInt(req.query?.page_size || '20', 10) || 20));
     const from = (page - 1) * pageSize;
     const to = from + pageSize - 1;
 

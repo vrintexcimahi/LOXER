@@ -80,12 +80,18 @@ export default async function handler(req, res) {
     const altPhone62 = normPhone ? '62' + normPhone.slice(1) : '';
 
     // Check if existing seeker profile exists
+    const sanitizePhoneFilterToken = (val) => String(val || '').replace(/[^0-9+]/g, '');
+    const seekerPhoneClauses = [rawPhone, normPhone, altPhone62]
+      .map(sanitizePhoneFilterToken)
+      .filter((v) => v.length >= 6)
+      .map((v) => `phone.eq.${v}`);
+
     let existingSeeker = null;
-    if (normPhone && normPhone.length >= 8) {
+    if (seekerPhoneClauses.length > 0) {
       const { data: seekerByPhone } = await adminClient
         .from('seeker_profiles')
         .select('id, user_id')
-        .or(`phone.eq.${rawPhone},phone.eq.${normPhone},phone.eq.${altPhone62}`)
+        .or(seekerPhoneClauses.join(','))
         .limit(1);
       if (seekerByPhone && seekerByPhone.length > 0) {
         existingSeeker = seekerByPhone[0];
@@ -148,13 +154,19 @@ export default async function handler(req, res) {
     if (postBySeeker && postBySeeker.length > 0) {
       existingPost = postBySeeker[0];
     } else if (normPhone && normPhone.length >= 8) {
-      const { data: postByPhone } = await adminClient
-        .from('talent_marketplace_posts')
-        .select('id')
-        .or(`whatsapp_number.eq.${rawPhone},whatsapp_number.eq.${normPhone},whatsapp_number.eq.${altPhone62}`)
-        .limit(1);
-      if (postByPhone && postByPhone.length > 0) {
-        existingPost = postByPhone[0];
+      const waClauses = [rawPhone, normPhone, altPhone62]
+        .map(sanitizePhoneFilterToken)
+        .filter((v) => v.length >= 6)
+        .map((v) => `whatsapp_number.eq.${v}`);
+      if (waClauses.length > 0) {
+        const { data: postByPhone } = await adminClient
+          .from('talent_marketplace_posts')
+          .select('id')
+          .or(waClauses.join(','))
+          .limit(1);
+        if (postByPhone && postByPhone.length > 0) {
+          existingPost = postByPhone[0];
+        }
       }
     }
 

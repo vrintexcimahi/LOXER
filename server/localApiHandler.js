@@ -2617,8 +2617,8 @@ async function handleAdminUsers(req, res) {
   const role = urlObj.searchParams.get('role') || 'all';
   const category = urlObj.searchParams.get('category') || '';
   const sort = urlObj.searchParams.get('sort') || 'newest';
-  const page = Number(urlObj.searchParams.get('page') || '1') || 1;
-  const pageSize = Number(urlObj.searchParams.get('page_size') || '20') || 20;
+  const page = Math.max(1, parseInt(urlObj.searchParams.get('page') || '1', 10) || 1);
+  const pageSize = Math.max(1, Math.min(200, parseInt(urlObj.searchParams.get('page_size') || '20', 10) || 20));
   const offset = (page - 1) * pageSize;
 
   let whereClause = '';
@@ -3089,8 +3089,8 @@ async function handleAdminUserData(req, res) {
   const activity = urlObj.searchParams.get('activity') || 'all';
   const sort = urlObj.searchParams.get('sort') || 'last_active';
   const sortOrder = (urlObj.searchParams.get('order') || 'desc').toLowerCase() === 'asc' ? 'ASC' : 'DESC';
-  const page = Number(urlObj.searchParams.get('page') || '1') || 1;
-  const pageSize = Number(urlObj.searchParams.get('page_size') || '20') || 20;
+  const page = Math.max(1, parseInt(urlObj.searchParams.get('page') || '1', 10) || 1);
+  const pageSize = Math.max(1, Math.min(200, parseInt(urlObj.searchParams.get('page_size') || '20', 10) || 20));
   const offset = (page - 1) * pageSize;
 
   // Build query
@@ -3278,8 +3278,8 @@ async function handleAdminDevices(req, res) {
   const urlObj = new URL(req.url, 'http://localhost');
   const search = (urlObj.searchParams.get('search') || '').trim().toLowerCase();
   const deviceType = urlObj.searchParams.get('device_type') || 'all';
-  const page = Number(urlObj.searchParams.get('page') || '1') || 1;
-  const pageSize = Number(urlObj.searchParams.get('page_size') || '20') || 20;
+  const page = Math.max(1, parseInt(urlObj.searchParams.get('page') || '1', 10) || 1);
+  const pageSize = Math.max(1, Math.min(200, parseInt(urlObj.searchParams.get('page_size') || '20', 10) || 20));
   const offset = (page - 1) * pageSize;
 
   const conditions = [];
@@ -3481,7 +3481,7 @@ async function handleAuditLogsArchive(req, res) {
 
   try {
     const body = await parseJsonBody(req);
-    const retentionDays = Number(body.retentionDays || 30);
+    const retentionDays = Math.max(1, Math.min(3650, parseInt(body.retentionDays || '30', 10) || 30));
     const purgeOnly = Boolean(body.purgeOnly);
 
     // Fetch rows older than retention days
@@ -3570,7 +3570,7 @@ async function handleTrafficTrack(req, res) {
 
     const now = new Date().toISOString();
 
-    // If it's a heartbeat update for existing logId or active session+path
+    // If it's a heartbeat update for existing logId + matching visitor_id or active session+path+visitor_id
     if (isHeartbeat && logId) {
       execute(
         `UPDATE web_traffic_logs 
@@ -3578,8 +3578,8 @@ async function handleTrafficTrack(req, res) {
              user_id = COALESCE(?, user_id),
              user_email = COALESCE(?, user_email),
              user_role = CASE WHEN ? IS NOT NULL THEN ? ELSE user_role END
-         WHERE id = ?`,
-        [durationSeconds, userId, userEmail, userId, userRole, logId]
+         WHERE id = ? AND visitor_id = ?`,
+        [durationSeconds, userId, userEmail, userId, userRole, logId, visitorId]
       );
       return sendJson(res, 200, { ok: true, log_id: logId, visitor_id: visitorId, session_id: sessionId });
     }
@@ -3587,9 +3587,9 @@ async function handleTrafficTrack(req, res) {
     if (isHeartbeat && !logId) {
       const recentLog = queryOne(
         `SELECT id FROM web_traffic_logs 
-         WHERE session_id = ? AND path = ? AND created_at >= datetime('now', '-30 minutes')
+         WHERE session_id = ? AND path = ? AND visitor_id = ? AND created_at >= datetime('now', '-30 minutes')
          ORDER BY created_at DESC LIMIT 1`,
-        [sessionId, path]
+        [sessionId, path, visitorId]
       );
       if (recentLog) {
         execute(
@@ -6426,6 +6426,9 @@ async function handleAdminTalentsAutoArchiveNoPhoto(req, res) {
     `;
 
     execute(updateSql, [now, now]);
+    if (jobSearchCache && typeof jobSearchCache.clear === 'function') {
+      jobSearchCache.clear();
+    }
 
     const updatedRows = queryAll(
       `SELECT id, headline, is_archived, is_published FROM talent_marketplace_posts WHERE is_archived = 1`
@@ -6477,6 +6480,9 @@ async function handleAdminTalentsToggleArchive(req, res) {
        WHERE id = ?`,
       [newArchived, newPublished, archiveReason, archivedAt, now, id]
     );
+    if (jobSearchCache && typeof jobSearchCache.clear === 'function') {
+      jobSearchCache.clear();
+    }
 
     const updated = queryOne('SELECT * FROM talent_marketplace_posts WHERE id = ?', [id]);
     return sendJson(res, 200, {
@@ -6516,6 +6522,9 @@ async function handleAdminTalentsBulkArchive(req, res) {
        WHERE id IN (${placeholders})`,
       [newArchived, newPublished, archiveReason, archivedAt, now, ...ids]
     );
+    if (jobSearchCache && typeof jobSearchCache.clear === 'function') {
+      jobSearchCache.clear();
+    }
 
     return sendJson(res, 200, {
       ok: true,

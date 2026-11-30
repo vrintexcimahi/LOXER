@@ -24,8 +24,23 @@ try {
   console.warn('[interviewService] Audio directory creation notice:', e.message);
 }
 
-// In-Memory WebRTC Session & Interruption State
+// Bounded In-Memory WebRTC Session & Interruption State
+const MAX_RTC_SESSIONS = 500;
+const RTC_SESSION_TTL_MS = 30 * 60 * 1000;
 const RTC_SESSIONS = new Map();
+
+function pruneExpiredRtcSessions(now = Date.now()) {
+  for (const [key, entry] of RTC_SESSIONS.entries()) {
+    if (!entry || now - (entry.updatedAt || 0) > RTC_SESSION_TTL_MS) {
+      RTC_SESSIONS.delete(key);
+    }
+  }
+  while (RTC_SESSIONS.size >= MAX_RTC_SESSIONS) {
+    const oldestKey = RTC_SESSIONS.keys().next().value;
+    if (oldestKey === undefined) break;
+    RTC_SESSIONS.delete(oldestKey);
+  }
+}
 
 export const aiInterviewCircuitBreaker = new ProviderCircuitBreaker('9Router-InterviewAI', {
   failureThreshold: 3,
@@ -604,6 +619,7 @@ export async function handleRtcSignalingOffer({ sessionId, sdpOffer }) {
       .replace(/a=sendrecv/g, 'a=sendrecv');
   }
 
+  pruneExpiredRtcSessions();
   RTC_SESSIONS.set(sessionId || rtcId, {
     sessionId,
     rtcId,
@@ -623,8 +639,9 @@ export async function handleRtcSignalingOffer({ sessionId, sdpOffer }) {
 }
 
 export function handleRtcSignalingCandidate({ sessionId, candidate }) {
+  pruneExpiredRtcSessions();
   const session = RTC_SESSIONS.get(sessionId);
-  if (session && candidate) {
+  if (session && candidate && session.candidates.length < 100) {
     session.candidates.push(candidate);
     session.updatedAt = Date.now();
   }

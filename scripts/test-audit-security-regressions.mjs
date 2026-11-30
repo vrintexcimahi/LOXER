@@ -766,6 +766,122 @@ async function runTests() {
     console.log('OK: BUG-005 regression checks passed');
   }
 
+  // BUG-011 & BUG-013: Traffic heartbeat visitor scoping, archive cache invalidation, mobile device JWT verification
+  {
+    const { createLocalDbMiddleware } = await import('../server/localApiHandler.js');
+    const db = getLocalDb();
+    const mw = createLocalDbMiddleware({ VITE_USE_LOCAL_DB: 'true' });
+    const { server, baseUrl } = await createMiddlewareServer(mw);
+    try {
+      // BUG-011a: Traffic heartbeat with foreign visitor_id must not mutate original row duration
+      const trackRes = await fetch(`${baseUrl}/api/traffic/track`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          visitor_id: 'real_visitor_1',
+          session_id: 'real_sess_1',
+          path: '/browse',
+          duration_seconds: 12,
+        }),
+      });
+      const trackJson = await trackRes.json();
+      assert.ok(trackJson.ok && trackJson.log_id, 'BUG-011 setup: initial traffic log created');
+
+      try {
+        await fetch(`${baseUrl}/api/traffic/track`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            visitor_id: 'attacker_visitor_2',
+            session_id: 'real_sess_1',
+            log_id: trackJson.log_id,
+            is_heartbeat: true,
+            duration_seconds: 99999,
+          }),
+        });
+        const logRow = db.prepare('SELECT duration_seconds FROM web_traffic_logs WHERE id = ?').get(trackJson.log_id);
+        assert.strictEqual(
+          logRow?.duration_seconds,
+          12,
+          `BUG-011a: Heartbeat with mismatched visitor_id must not overwrite duration (got ${logRow?.duration_seconds})`
+        );
+      } finally {
+        db.prepare('DELETE FROM web_traffic_logs WHERE id = ?').run(trackJson.log_id);
+      }
+
+      // BUG-013: Talent archive toggle invalidates jobSearchCache
+      const talentId = `tal_cache_${Date.now()}`;
+      let seekerRow = db.prepare('SELECT id FROM seeker_profiles LIMIT 1').get();
+      let tempSeekerId = null;
+      if (!seekerRow) {
+        tempSeekerId = `skr_cache_${Date.now()}`;
+        db.prepare(
+          "INSERT INTO seeker_profiles (id, user_id, full_name, created_at, updated_at) VALUES (?, NULL, 'Cache Seeker', ?, ?)"
+        ).run(tempSeekerId, new Date().toISOString(), new Date().toISOString());
+        seekerRow = { id: tempSeekerId };
+      }
+      db.prepare(
+        `INSERT INTO talent_marketplace_posts (id, seeker_id, headline, category, bio, is_published, is_archived, created_at, updated_at)
+         VALUES (?, ?, 'Teknisi Uji Cache', 'Teknik & Rekayasa', 'Bio', 1, 0, ?, ?)`
+      ).run(talentId, seekerRow.id, new Date().toISOString(), new Date().toISOString());
+      try {
+        const beforeQuery = await (await fetch(`${baseUrl}/api/local/db/query`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            table: 'talent_marketplace_posts',
+            action: 'select',
+            filters: [{ column: 'id', op: 'eq', value: talentId }],
+          }),
+        })).json();
+        assert.strictEqual(beforeQuery.data?.[0]?.is_archived, 0, 'BUG-013 setup: cached non-archived talent');
+
+        const toggleRes = await fetch(`${baseUrl}/api/admin/talents/toggle-archive`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: 'Bearer local-admin-vrintex-regression',
+          },
+          body: JSON.stringify({ id: talentId, is_archived: true, reason: 'Uji Cache' }),
+        });
+        assert.strictEqual(toggleRes.status, 200, 'BUG-013 setup: archive toggle returned 200');
+
+        const afterQuery = await (await fetch(`${baseUrl}/api/local/db/query`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            table: 'talent_marketplace_posts',
+            action: 'select',
+            filters: [{ column: 'id', op: 'eq', value: talentId }],
+          }),
+        })).json();
+        assert.strictEqual(
+          afterQuery.data?.[0]?.is_archived,
+          1,
+          'BUG-013: Archiving talent post must invalidate jobSearchCache immediately'
+        );
+      } finally {
+        db.prepare('DELETE FROM talent_marketplace_posts WHERE id = ?').run(talentId);
+        if (tempSeekerId) db.prepare('DELETE FROM seeker_profiles WHERE id = ?').run(tempSeekerId);
+      }
+
+      // BUG-011b: Bounded RTC_SESSIONS eviction in interviewService & bearer verification in api-legacy/mobile/device.js
+      const mobileDevSrc = fs.readFileSync(path.join(CWD, 'api-legacy', 'mobile', 'device.js'), 'utf8');
+      assert.ok(
+        mobileDevSrc.includes('getUser(') && !mobileDevSrc.includes('const userId = body.user_id'),
+        'BUG-011b: api-legacy/mobile/device.js must verify JWT and never trust raw body.user_id'
+      );
+      const ivSvcSrc = fs.readFileSync(path.join(CWD, 'server', 'interviewService.js'), 'utf8');
+      assert.ok(
+        ivSvcSrc.includes('MAX_RTC_SESSIONS'),
+        'BUG-011c: server/interviewService.js must enforce bounded RTC_SESSIONS cache eviction'
+      );
+    } finally {
+      await new Promise((r) => server.close(r));
+    }
+    console.log('OK: BUG-011 & BUG-013 regression checks passed');
+  }
+
   closeLocalDb();
   console.log('All security regression checks passed.');
 }
