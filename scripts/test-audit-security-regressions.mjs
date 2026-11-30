@@ -130,6 +130,152 @@ async function runTests() {
     console.log('OK: BUG-002 regression checks passed');
   }
 
+  // BUG-003: handleDbQuery IDOR bypass & unguarded table mutations
+  {
+    const { createLocalDbMiddleware } = await import('../server/localApiHandler.js');
+    const db = getLocalDb();
+    const mw = createLocalDbMiddleware({ VITE_USE_LOCAL_DB: 'true' });
+    const { server, baseUrl } = await createMiddlewareServer(mw);
+    try {
+      const targetComp = db.prepare('SELECT id, name FROM companies LIMIT 1').get();
+      if (targetComp) {
+        const res = await fetch(`${baseUrl}/api/local/db/query`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            table: 'companies',
+            action: 'update',
+            data: { name: 'Pwned Company' },
+            filters: [{ column: 'id', op: 'eq', value: targetComp.id }],
+          }),
+        });
+        assert.strictEqual(
+          res.status,
+          401,
+          `BUG-003a: Unauthenticated update on companies must return 401 (got ${res.status})`
+        );
+      }
+
+      const targetSeeker = db.prepare('SELECT id, full_name FROM seeker_profiles LIMIT 1').get();
+      if (targetSeeker) {
+        const res = await fetch(`${baseUrl}/api/local/db/query`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            table: 'seeker_profiles',
+            action: 'update',
+            data: { full_name: 'Pwned Seeker' },
+            filters: [{ column: 'id', op: 'eq', value: targetSeeker.id }],
+          }),
+        });
+        assert.strictEqual(
+          res.status,
+          401,
+          `BUG-003b: Unauthenticated update on seeker_profiles must return 401 (got ${res.status})`
+        );
+      }
+
+      // Sign up an employer user (no seeker_profile) and try inserting into another seeker's seeker_education
+      const empEmail = `emp_idor_${Date.now()}@example.com`;
+      const signupRes = await fetch(`${baseUrl}/api/local/auth/signup`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email: empEmail, password: 'Password123!', role: 'employer' }),
+      });
+      const signupData = await signupRes.json();
+      const empToken = signupData.data?.session?.access_token;
+      assert.ok(empToken, 'BUG-003 setup: employer token created');
+
+      if (targetSeeker) {
+        const eduRes = await fetch(`${baseUrl}/api/local/db/query`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${empToken}`,
+          },
+          body: JSON.stringify({
+            table: 'seeker_education',
+            action: 'insert',
+            data: {
+              id: `edu_idor_${Date.now()}`,
+              seeker_id: targetSeeker.id,
+              school_name: 'Hacked University',
+            },
+          }),
+        });
+        assert.strictEqual(
+          eduRes.status,
+          403,
+          `BUG-003c: Non-seeker modifying foreign seeker_education must return 403 (got ${eduRes.status})`
+        );
+      }
+
+      // Admin-only tables must reject non-admin mutations
+      for (const adminTable of ['pages', 'moderation_queue', 'broadcast_campaigns', 'analytics_snapshots', 'fb_scraped_posts']) {
+        const modRes = await fetch(`${baseUrl}/api/local/db/query`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${empToken}`,
+          },
+          body: JSON.stringify({
+            table: adminTable,
+            action: 'insert',
+            data: { id: `hack_${Date.now()}` },
+          }),
+        });
+        assert.strictEqual(
+          modRes.status,
+          403,
+          `BUG-003d: Non-admin mutation on ${adminTable} must return 403 (got ${modRes.status})`
+        );
+      }
+
+      // Guard 6 delete, Guard 16 company_members/user_preferences/web_traffic_logs
+      const targetApp = db.prepare('SELECT id FROM applications LIMIT 1').get();
+      if (targetApp) {
+        const delAppRes = await fetch(`${baseUrl}/api/local/db/query`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${empToken}`,
+          },
+          body: JSON.stringify({
+            table: 'applications',
+            action: 'delete',
+            filters: [{ column: 'id', op: 'eq', value: targetApp.id }],
+          }),
+        });
+        assert.strictEqual(
+          delAppRes.status,
+          403,
+          `BUG-003e: Non-owner delete on applications must return 403 (got ${delAppRes.status})`
+        );
+      }
+
+      const prefRes = await fetch(`${baseUrl}/api/local/db/query`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${empToken}`,
+        },
+        body: JSON.stringify({
+          table: 'user_preferences',
+          action: 'insert',
+          data: { id: `pref_idor_${Date.now()}`, user_id: 'other-victim-id', theme: 'dark' },
+        }),
+      });
+      assert.strictEqual(
+        prefRes.status,
+        403,
+        `BUG-003f: Inserting foreign user_preferences must return 403 (got ${prefRes.status})`
+      );
+    } finally {
+      await new Promise((r) => server.close(r));
+    }
+    console.log('OK: BUG-003 regression checks passed');
+  }
+
   closeLocalDb();
   console.log('All security regression checks passed.');
 }

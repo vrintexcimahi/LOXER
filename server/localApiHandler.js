@@ -1498,6 +1498,11 @@ async function handleDbQuery(req, res) {
   if (action === 'update' && (!data || Object.keys(data).length === 0)) {
     const { whereSql, params } = buildWhereClause(filters);
     const existingRows = queryAll(`SELECT * FROM "${table}" ${whereSql}`, params);
+    if (table === 'users') {
+      existingRows.forEach((r) => {
+        if (r && 'password_hash' in r) delete r.password_hash;
+      });
+    }
     return sendJson(res, 200, { data: enrichRowsRelations(table, existingRows), error: null });
   }
 
@@ -1521,8 +1526,18 @@ async function handleDbQuery(req, res) {
     return sendJson(res, 403, { error: { message: `Akses ditolak: Hanya administrator yang dapat mengakses tabel ${table}.` } });
   }
 
-  // Security Guard 3: administrative tables (ip_blocks, admin_sessions, feature_flags) require admin/superadmin token for mutations
-  if ((table === 'ip_blocks' || table === 'admin_sessions' || table === 'feature_flags') && isMutation) {
+  // Security Guard 3: administrative and operational tables require admin/superadmin token for mutations
+  const ADMIN_ONLY_MUTATION_TABLES = new Set([
+    'ip_blocks',
+    'admin_sessions',
+    'feature_flags',
+    'pages',
+    'moderation_queue',
+    'broadcast_campaigns',
+    'analytics_snapshots',
+    'fb_scraped_posts',
+  ]);
+  if (ADMIN_ONLY_MUTATION_TABLES.has(table) && isMutation) {
     if (!isAdminOrSuper) {
       if (!token) {
         return sendJson(res, 401, { error: { message: 'Autentikasi diperlukan untuk memodifikasi tabel sistem.' } });
@@ -1622,47 +1637,77 @@ async function handleDbQuery(req, res) {
   }
 
   // Security Guard 6: applications FSM transition & IDOR protection
-  if (table === 'applications' && action === 'update') {
-    if (!callerId) {
+  if (table === 'applications' && (action === 'update' || action === 'delete')) {
+    if (!callerId && !isAdminOrSuper) {
       return sendJson(res, 401, { error: { message: 'Autentikasi diperlukan untuk memperbarui lamaran.' } });
     }
 
     const { whereSql, params } = buildWhereClause(filters);
     if (!whereSql) {
-      return sendJson(res, 400, { error: { message: 'Operasi update lamaran tanpa filter tidak diizinkan.' } });
+      return sendJson(res, 400, { error: { message: 'Operasi modifikasi lamaran tanpa filter tidak diizinkan.' } });
     }
 
     const targetedApps = queryAll(`SELECT id, status, job_id, seeker_id FROM applications ${whereSql}`, params);
 
-    // FSM status transition validation
-    if (data && data.status && !isAdminOrSuper) {
-      const nextStatus = data.status;
-      for (const targetApp of targetedApps) {
-        const currentStatus = targetApp.status;
-        if (currentStatus !== nextStatus) {
-          const allowedTransitions = APPLICATION_STATUS_TRANSITIONS[currentStatus];
-          if (!allowedTransitions || !allowedTransitions.has(nextStatus)) {
-            return sendJson(res, 400, {
-              error: {
-                message: `Transisi status dari '${currentStatus}' ke '${nextStatus}' tidak diizinkan oleh sistem seleksi.`,
-                code: 'INVALID_STATUS_TRANSITION',
-              },
-            });
+    if (action === 'update') {
+      // FSM status transition validation
+      if (data && data.status && !isAdminOrSuper) {
+        const nextStatus = data.status;
+        for (const targetApp of targetedApps) {
+          const currentStatus = targetApp.status;
+          if (currentStatus !== nextStatus) {
+            const allowedTransitions = APPLICATION_STATUS_TRANSITIONS[currentStatus];
+            if (!allowedTransitions || !allowedTransitions.has(nextStatus)) {
+              return sendJson(res, 400, {
+                error: {
+                  message: `Transisi status dari '${currentStatus}' ke '${nextStatus}' tidak diizinkan oleh sistem seleksi.`,
+                  code: 'INVALID_STATUS_TRANSITION',
+                },
+              });
+            }
           }
         }
       }
-    }
 
-    // Employer IDOR guard on applications
-    if (!isAdminOrSuper && callerRole === 'employer') {
+      // Employer & Seeker IDOR guard on applications update
+      if (!isAdminOrSuper) {
+        for (const targetApp of targetedApps) {
+          if (callerRole === 'employer') {
+            const job = queryOne('SELECT company_id FROM job_listings WHERE id = ?', [targetApp.job_id]);
+            if (job?.company_id) {
+              const company = queryOne('SELECT id FROM companies WHERE id = ? AND user_id = ?', [job.company_id, callerId]);
+              const member = queryOne('SELECT id FROM company_members WHERE company_id = ? AND user_id = ?', [job.company_id, callerId]);
+              if (!company && !member) {
+                return sendJson(res, 403, { error: { message: 'Akses ditolak: Anda bukan pemilik lowongan dari lamaran ini (IDOR guard).' } });
+              }
+            }
+          } else {
+            const seeker = targetApp.seeker_id
+              ? queryOne('SELECT user_id FROM seeker_profiles WHERE id = ?', [targetApp.seeker_id])
+              : null;
+            if (!seeker || seeker.user_id !== callerId) {
+              return sendJson(res, 403, { error: { message: 'Akses ditolak: Anda tidak berwenang memperbarui lamaran pengguna lain (IDOR guard).' } });
+            }
+          }
+        }
+      }
+    } else if (action === 'delete' && !isAdminOrSuper) {
       for (const targetApp of targetedApps) {
-        const job = queryOne('SELECT company_id FROM job_listings WHERE id = ?', [targetApp.job_id]);
+        const seeker = targetApp.seeker_id
+          ? queryOne('SELECT user_id FROM seeker_profiles WHERE id = ?', [targetApp.seeker_id])
+          : null;
+        const isSeekerOwner = Boolean(seeker && seeker.user_id === callerId);
+        let isEmployerOwner = false;
+        const job = targetApp.job_id
+          ? queryOne('SELECT company_id FROM job_listings WHERE id = ?', [targetApp.job_id])
+          : null;
         if (job?.company_id) {
           const company = queryOne('SELECT id FROM companies WHERE id = ? AND user_id = ?', [job.company_id, callerId]);
           const member = queryOne('SELECT id FROM company_members WHERE company_id = ? AND user_id = ?', [job.company_id, callerId]);
-          if (!company && !member) {
-            return sendJson(res, 403, { error: { message: 'Akses ditolak: Anda bukan pemilik lowongan dari lamaran ini (IDOR guard).' } });
-          }
+          isEmployerOwner = Boolean(company || member);
+        }
+        if (!isSeekerOwner && !isEmployerOwner) {
+          return sendJson(res, 403, { error: { message: 'Akses ditolak: Anda tidak berwenang menghapus lamaran ini (IDOR guard).' } });
         }
       }
     }
@@ -1670,82 +1715,106 @@ async function handleDbQuery(req, res) {
 
   // Security Guard 7: companies IDOR protection
   if (table === 'companies' && isMutation && !isAdminOrSuper) {
-    if (callerId) {
-      if (action === 'insert' || action === 'upsert') {
-        const records = Array.isArray(data) ? data : [data];
-        for (const item of records) {
-          if (item?.user_id && item.user_id !== callerId) {
-            return sendJson(res, 403, { error: { message: 'Akses ditolak: Anda hanya dapat mendaftarkan perusahaan untuk akun Anda sendiri (IDOR guard).' } });
+    if (!callerId) {
+      return sendJson(res, 401, { error: { message: 'Autentikasi diperlukan untuk memodifikasi profil perusahaan.' } });
+    }
+    if (action === 'insert' || action === 'upsert') {
+      const records = Array.isArray(data) ? data : [data];
+      for (const item of records) {
+        if (item?.user_id && item.user_id !== callerId) {
+          return sendJson(res, 403, { error: { message: 'Akses ditolak: Anda hanya dapat mendaftarkan perusahaan untuk akun Anda sendiri (IDOR guard).' } });
+        }
+        if (item && item.id) {
+          const existingComp = queryOne('SELECT id, user_id FROM companies WHERE id = ?', [item.id]);
+          if (existingComp) {
+            const isMember = queryOne('SELECT id FROM company_members WHERE company_id = ? AND user_id = ?', [existingComp.id, callerId]);
+            if (existingComp.user_id !== callerId && !isMember) {
+              return sendJson(res, 403, { error: { message: 'Akses ditolak: Anda tidak memiliki akses ke perusahaan ini (IDOR guard).' } });
+            }
           }
         }
       }
-      if (action === 'update' || action === 'delete') {
-        const { whereSql, params } = buildWhereClause(filters);
-        if (!whereSql) {
-          return sendJson(res, 400, { error: { message: 'Modifikasi perusahaan tanpa filter tidak diizinkan.' } });
+    }
+    if (action === 'update' || action === 'delete') {
+      const { whereSql, params } = buildWhereClause(filters);
+      if (!whereSql) {
+        return sendJson(res, 400, { error: { message: 'Modifikasi perusahaan tanpa filter tidak diizinkan.' } });
+      }
+      const targetedComps = queryAll(`SELECT id, user_id FROM companies ${whereSql}`, params);
+      for (const comp of targetedComps) {
+        const isOwner = comp.user_id === callerId;
+        const isMember = queryOne('SELECT id FROM company_members WHERE company_id = ? AND user_id = ?', [comp.id, callerId]);
+        if (!isOwner && !isMember) {
+          return sendJson(res, 403, { error: { message: 'Akses ditolak: Anda tidak memiliki akses ke perusahaan ini (IDOR guard).' } });
         }
-        const targetedComps = queryAll(`SELECT id, user_id FROM companies ${whereSql}`, params);
-        for (const comp of targetedComps) {
-          const isOwner = comp.user_id === callerId;
-          const isMember = queryOne('SELECT id FROM company_members WHERE company_id = ? AND user_id = ?', [comp.id, callerId]);
-          if (!isOwner && !isMember) {
-            return sendJson(res, 403, { error: { message: 'Akses ditolak: Anda tidak memiliki akses ke perusahaan ini (IDOR guard).' } });
-          }
-        }
-        if (action === 'update' && data?.user_id && data.user_id !== callerId) {
-          return sendJson(res, 403, { error: { message: 'Akses ditolak: Anda tidak dapat mengalihkan kepemilikan perusahaan ke user lain.' } });
-        }
+      }
+      if (action === 'update' && data?.user_id && data.user_id !== callerId) {
+        return sendJson(res, 403, { error: { message: 'Akses ditolak: Anda tidak dapat mengalihkan kepemilikan perusahaan ke user lain.' } });
       }
     }
   }
 
   // Security Guard 8: seeker_profiles and child tables IDOR protection
   if ((table === 'seeker_profiles' || table === 'seeker_education' || table === 'seeker_experience' || table === 'seeker_skills') && isMutation && !isAdminOrSuper) {
-    if (callerId) {
-      if (table === 'seeker_profiles') {
-        if (action === 'insert' || action === 'upsert') {
-          const records = Array.isArray(data) ? data : [data];
-          for (const item of records) {
-            if (item?.user_id && item.user_id !== callerId) {
-              return sendJson(res, 403, { error: { message: 'Akses ditolak: Anda hanya dapat membuat profil pencari kerja untuk akun Anda sendiri (IDOR guard).' } });
-            }
+    if (!callerId) {
+      return sendJson(res, 401, { error: { message: 'Autentikasi diperlukan untuk memodifikasi profil pencari kerja.' } });
+    }
+    if (table === 'seeker_profiles') {
+      if (action === 'insert' || action === 'upsert') {
+        const records = Array.isArray(data) ? data : [data];
+        for (const item of records) {
+          if (item?.user_id && item.user_id !== callerId) {
+            return sendJson(res, 403, { error: { message: 'Akses ditolak: Anda hanya dapat membuat profil pencari kerja untuk akun Anda sendiri (IDOR guard).' } });
           }
-        }
-        if (action === 'update' || action === 'delete') {
-          const { whereSql, params } = buildWhereClause(filters);
-          if (!whereSql) {
-            return sendJson(res, 400, { error: { message: 'Modifikasi profil pencari kerja tanpa filter tidak diizinkan.' } });
-          }
-          const targetedProfiles = queryAll(`SELECT id, user_id FROM seeker_profiles ${whereSql}`, params);
-          for (const prof of targetedProfiles) {
-            if (prof.user_id !== callerId) {
+          if (item?.id) {
+            const existingProf = queryOne('SELECT id, user_id FROM seeker_profiles WHERE id = ?', [item.id]);
+            if (existingProf && existingProf.user_id !== callerId) {
               return sendJson(res, 403, { error: { message: 'Akses ditolak: Anda tidak berwenang memodifikasi profil pengguna lain (IDOR guard).' } });
             }
           }
         }
-      } else {
-        // Child tables: seeker_education, seeker_experience, seeker_skills
-        const callerSeeker = queryOne('SELECT id FROM seeker_profiles WHERE user_id = ?', [callerId]);
-        if (callerSeeker) {
-          if (action === 'insert' || action === 'upsert') {
-            const records = Array.isArray(data) ? data : [data];
-            for (const item of records) {
-              if (item?.seeker_id && item.seeker_id !== callerSeeker.id) {
-                return sendJson(res, 403, { error: { message: 'Akses ditolak: Anda hanya dapat mengelola data profil Anda sendiri (IDOR guard).' } });
-              }
+      }
+      if (action === 'update' || action === 'delete') {
+        const { whereSql, params } = buildWhereClause(filters);
+        if (!whereSql) {
+          return sendJson(res, 400, { error: { message: 'Modifikasi profil pencari kerja tanpa filter tidak diizinkan.' } });
+        }
+        const targetedProfiles = queryAll(`SELECT id, user_id FROM seeker_profiles ${whereSql}`, params);
+        for (const prof of targetedProfiles) {
+          if (prof.user_id !== callerId) {
+            return sendJson(res, 403, { error: { message: 'Akses ditolak: Anda tidak berwenang memodifikasi profil pengguna lain (IDOR guard).' } });
+          }
+        }
+      }
+    } else {
+      // Child tables: seeker_education, seeker_experience, seeker_skills
+      const callerSeeker = queryOne('SELECT id FROM seeker_profiles WHERE user_id = ?', [callerId]);
+      if (!callerSeeker) {
+        return sendJson(res, 403, { error: { message: 'Profil pencari kerja tidak ditemukan atau Anda tidak berwenang memodifikasi data ini (IDOR guard).' } });
+      }
+      if (action === 'insert' || action === 'upsert') {
+        const records = Array.isArray(data) ? data : [data];
+        for (const item of records) {
+          if (item?.seeker_id && item.seeker_id !== callerSeeker.id) {
+            return sendJson(res, 403, { error: { message: 'Akses ditolak: Anda hanya dapat mengelola data profil Anda sendiri (IDOR guard).' } });
+          }
+          if (item?.id) {
+            const existingRow = queryOne(`SELECT id, seeker_id FROM "${table}" WHERE id = ?`, [item.id]);
+            if (existingRow && existingRow.seeker_id !== callerSeeker.id) {
+              return sendJson(res, 403, { error: { message: 'Akses ditolak: Anda tidak berwenang memodifikasi data profil pengguna lain (IDOR guard).' } });
             }
           }
-          if (action === 'update' || action === 'delete') {
-            const { whereSql, params } = buildWhereClause(filters);
-            if (!whereSql) {
-              return sendJson(res, 400, { error: { message: 'Modifikasi riwayat pencari kerja tanpa filter tidak diizinkan.' } });
-            }
-            const targetedRows = queryAll(`SELECT id, seeker_id FROM "${table}" ${whereSql}`, params);
-            for (const row of targetedRows) {
-              if (row.seeker_id !== callerSeeker.id) {
-                return sendJson(res, 403, { error: { message: 'Akses ditolak: Anda tidak berwenang memodifikasi data profil pengguna lain (IDOR guard).' } });
-              }
-            }
+        }
+      }
+      if (action === 'update' || action === 'delete') {
+        const { whereSql, params } = buildWhereClause(filters);
+        if (!whereSql) {
+          return sendJson(res, 400, { error: { message: 'Modifikasi riwayat pencari kerja tanpa filter tidak diizinkan.' } });
+        }
+        const targetedRows = queryAll(`SELECT id, seeker_id FROM "${table}" ${whereSql}`, params);
+        for (const row of targetedRows) {
+          if (row.seeker_id !== callerSeeker.id) {
+            return sendJson(res, 403, { error: { message: 'Akses ditolak: Anda tidak berwenang memodifikasi data profil pengguna lain (IDOR guard).' } });
           }
         }
       }
@@ -1982,6 +2051,77 @@ async function handleDbQuery(req, res) {
         }
       }
     }
+  }
+
+  // Security Guard 16: company_members, user_devices, user_preferences, and telemetry log protection
+  if (table === 'company_members' && isMutation && !isAdminOrSuper) {
+    if (!callerId) {
+      return sendJson(res, 401, { error: { message: 'Autentikasi diperlukan untuk mengelola anggota perusahaan.' } });
+    }
+    if (action === 'insert' || action === 'upsert') {
+      const records = Array.isArray(data) ? data : [data];
+      for (const item of records) {
+        if (!item?.company_id) {
+          return sendJson(res, 400, { error: { message: 'company_id wajib diisi.' } });
+        }
+        const comp = queryOne('SELECT id FROM companies WHERE id = ? AND user_id = ?', [item.company_id, callerId]);
+        if (!comp) {
+          return sendJson(res, 403, { error: { message: 'Akses ditolak: Hanya pemilik perusahaan yang dapat mengelola anggota tim.' } });
+        }
+      }
+    }
+    if (action === 'update' || action === 'delete') {
+      const { whereSql, params } = buildWhereClause(filters);
+      if (!whereSql) {
+        return sendJson(res, 400, { error: { message: 'Modifikasi anggota perusahaan tanpa filter tidak diizinkan.' } });
+      }
+      const rows = queryAll(`SELECT id, company_id FROM company_members ${whereSql}`, params);
+      for (const r of rows) {
+        const comp = queryOne('SELECT id FROM companies WHERE id = ? AND user_id = ?', [r.company_id, callerId]);
+        if (!comp) {
+          return sendJson(res, 403, { error: { message: 'Akses ditolak: Anda tidak berwenang memodifikasi anggota perusahaan ini.' } });
+        }
+      }
+    }
+  }
+
+  if ((table === 'user_devices' || table === 'user_preferences') && isMutation && !isAdminOrSuper) {
+    if (!callerId) {
+      return sendJson(res, 401, { error: { message: 'Autentikasi diperlukan untuk memodifikasi preferensi atau perangkat pengguna.' } });
+    }
+    if (action === 'insert' || action === 'upsert') {
+      const records = Array.isArray(data) ? data : [data];
+      for (const item of records) {
+        if (item?.user_id && item.user_id !== callerId) {
+          return sendJson(res, 403, { error: { message: 'Akses ditolak: Anda hanya dapat mengelola data milik akun Anda sendiri.' } });
+        }
+        if (item?.id) {
+          const existing = queryOne(`SELECT id, user_id FROM "${table}" WHERE id = ?`, [item.id]);
+          if (existing && existing.user_id !== callerId) {
+            return sendJson(res, 403, { error: { message: 'Akses ditolak: Anda tidak berwenang menimpa data pengguna lain.' } });
+          }
+        }
+      }
+    }
+    if (action === 'update' || action === 'delete') {
+      const { whereSql, params } = buildWhereClause(filters);
+      if (!whereSql) {
+        return sendJson(res, 400, { error: { message: `Modifikasi tabel ${table} tanpa filter tidak diizinkan.` } });
+      }
+      const rows = queryAll(`SELECT id, user_id FROM "${table}" ${whereSql}`, params);
+      for (const r of rows) {
+        if (r.user_id !== callerId) {
+          return sendJson(res, 403, { error: { message: 'Akses ditolak: Anda tidak berwenang memodifikasi data pengguna lain.' } });
+        }
+      }
+    }
+  }
+
+  if ((table === 'web_traffic_logs' || table === 'user_activity_logs') && (action === 'update' || action === 'delete') && !isAdminOrSuper) {
+    if (!callerId) {
+      return sendJson(res, 401, { error: { message: `Autentikasi diperlukan untuk memodifikasi ${table}.` } });
+    }
+    return sendJson(res, 403, { error: { message: `Akses ditolak: Log ${table} tidak dapat dimodifikasi oleh non-administrator.` } });
   }
 
   try {
