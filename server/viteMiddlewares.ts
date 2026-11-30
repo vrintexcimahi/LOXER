@@ -657,8 +657,7 @@ function createAdminAuditLogMiddleware(env: Record<string, string>) {
   };
 }
 
-function createSmartJobExtractMiddleware(_env?: Record<string, string>) {
-  void _env;
+function createSmartJobExtractMiddleware(env?: Record<string, string>) {
   return async (req: IncomingMessage, res: ServerResponse, next: () => void) => {
     if (!req.url || !req.url.startsWith('/api/admin/smart-job-extract')) {
       next();
@@ -672,6 +671,13 @@ function createSmartJobExtractMiddleware(_env?: Record<string, string>) {
     }
 
     try {
+      const { verifySupabaseAdmin } = await import('../services/supabaseAdminAuth.js');
+      const authResult = await verifySupabaseAdmin(req, { ...process.env, ...(env || {}) });
+      if (authResult.error) {
+        response.status(authResult.error.status).json({ message: authResult.error.message });
+        return;
+      }
+
       const chunks: Buffer[] = [];
       for await (const chunk of req) {
         chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
@@ -694,8 +700,7 @@ function createSmartJobExtractMiddleware(_env?: Record<string, string>) {
   };
 }
 
-function createSmartCvExtractMiddleware(_env?: Record<string, string>) {
-  void _env;
+function createSmartCvExtractMiddleware(env?: Record<string, string>) {
   return async (req: IncomingMessage, res: ServerResponse, next: () => void) => {
     if (!req.url || !req.url.startsWith('/api/admin/smart-cv-extract')) {
       next();
@@ -709,6 +714,13 @@ function createSmartCvExtractMiddleware(_env?: Record<string, string>) {
     }
 
     try {
+      const { verifySupabaseAdmin } = await import('../services/supabaseAdminAuth.js');
+      const authResult = await verifySupabaseAdmin(req, { ...process.env, ...(env || {}) });
+      if (authResult.error) {
+        response.status(authResult.error.status).json({ message: authResult.error.message });
+        return;
+      }
+
       const chunks: Buffer[] = [];
       for await (const chunk of req) {
         chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));

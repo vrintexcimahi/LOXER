@@ -520,19 +520,23 @@ function verifyAdminRequest(req) {
     return { ok: false, status: 401, message: 'Unauthorized: Sesi admin tidak ditemukan.' };
   }
 
-  // 1. Support local admin bypass tokens in local dev, local DB mode, or when explicitly allowed
+  // 1. Support local admin bypass tokens ONLY outside production when not explicitly disabled,
+  //    or in production ONLY when ALLOW_LOCAL_ADMIN_BYPASS === 'true' is explicitly configured.
+  const explicitBypassEnv =
+    process.env.ALLOW_LOCAL_ADMIN_BYPASS ?? activeMiddlewareEnv.ALLOW_LOCAL_ADMIN_BYPASS;
+  const isProduction = process.env.NODE_ENV === 'production';
   const dbFileExists = fs.existsSync(path.resolve(process.cwd(), 'data', 'loxer.db'));
   const isLocalDb =
     process.env.VITE_USE_LOCAL_DB === 'true' ||
     process.env.USE_LOCAL_DB === 'true' ||
     activeMiddlewareEnv.VITE_USE_LOCAL_DB === 'true' ||
     dbFileExists;
-  const isLocalDev = process.env.NODE_ENV !== 'production';
   const allowLocalBypass =
-    process.env.ALLOW_LOCAL_ADMIN_BYPASS === 'true' ||
-    activeMiddlewareEnv.ALLOW_LOCAL_ADMIN_BYPASS === 'true' ||
-    isLocalDb ||
-    (isLocalDev && (!process.env.NODE_ENV || process.env.ALLOW_LOCAL_ADMIN_BYPASS !== 'false'));
+    explicitBypassEnv === 'false'
+      ? false
+      : explicitBypassEnv === 'true'
+        ? true
+        : !isProduction && (isLocalDb || !process.env.NODE_ENV);
 
   if (
     allowLocalBypass &&
