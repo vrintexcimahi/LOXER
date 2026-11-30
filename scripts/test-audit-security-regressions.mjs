@@ -638,6 +638,99 @@ async function runTests() {
     console.log('OK: BUG-017 regression checks passed');
   }
 
+  // BUG-010: AI Interview endpoints require authentication and enforce session ownership (IDOR guard)
+  {
+    const { createLocalDbMiddleware } = await import('../server/localApiHandler.js');
+    const db = getLocalDb();
+    const mw = createLocalDbMiddleware({ VITE_USE_LOCAL_DB: 'true' });
+    const { server, baseUrl } = await createMiddlewareServer(mw);
+    try {
+      const emailA = `iv_owner_${Date.now()}@example.com`;
+      const emailB = `iv_other_${Date.now()}@example.com`;
+      const sA = await (await fetch(`${baseUrl}/api/local/auth/signup`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email: emailA, password: 'Password123!', role: 'seeker' }),
+      })).json();
+      const sB = await (await fetch(`${baseUrl}/api/local/auth/signup`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email: emailB, password: 'Password123!', role: 'seeker' }),
+      })).json();
+      const tokA = sA.data?.session?.access_token;
+      const tokB = sB.data?.session?.access_token;
+      assert.ok(tokA && tokB, 'BUG-010 setup: two seeker tokens created');
+
+      const ivId = `iv_sess_${Date.now()}`;
+      const ivCode = `LOX-IV-REG${Date.now().toString().slice(-4)}`;
+      db.prepare(
+        `INSERT INTO interview_sessions (id, session_code, seeker_id, role_title, company_name, candidate_name, questions_json, current_question_idx, status)
+         VALUES (?, ?, ?, 'QA Engineer', 'PT Uji', 'Kandidat A', '[{"question":"Halo?"}]', 0, 'in_progress')`
+      ).run(ivId, ivCode, sA.data.user.id);
+
+      try {
+        const unauthHist = await fetch(`${baseUrl}/api/local/interview/history`);
+        assert.strictEqual(
+          unauthHist.status,
+          401,
+          `BUG-010a: Unauthenticated /api/local/interview/history must return 401 (got ${unauthHist.status})`
+        );
+
+        const unauthSess = await fetch(`${baseUrl}/api/local/interview/session?code=${encodeURIComponent(ivCode)}`);
+        assert.strictEqual(
+          unauthSess.status,
+          401,
+          `BUG-010b: Unauthenticated GET /api/local/interview/session must return 401 (got ${unauthSess.status})`
+        );
+
+        const foreignTurn = await fetch(`${baseUrl}/api/local/interview/record-turn`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${tokB}` },
+          body: JSON.stringify({ session_id: ivId, candidate_answer: 'Hijack turn', question_index: 0 }),
+        });
+        assert.strictEqual(
+          foreignTurn.status,
+          403,
+          `BUG-010c: Foreign user calling record-turn must return 403 (got ${foreignTurn.status})`
+        );
+
+        const foreignEval = await fetch(`${baseUrl}/api/local/interview/evaluate`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${tokB}` },
+          body: JSON.stringify({ session_id: ivId }),
+        });
+        assert.strictEqual(
+          foreignEval.status,
+          403,
+          `BUG-010d: Foreign user calling evaluate must return 403 (got ${foreignEval.status})`
+        );
+
+        const foreignHist = await fetch(`${baseUrl}/api/local/interview/history?seeker_id=${encodeURIComponent(sA.data.user.id)}`, {
+          headers: { Authorization: `Bearer ${tokB}` },
+        });
+        const foreignHistData = await foreignHist.json();
+        const leakedForeign = (foreignHistData.interviews || []).some((r) => r.id === ivId);
+        assert.strictEqual(
+          leakedForeign,
+          false,
+          'BUG-010e: User B querying history with seeker_id=UserA must not receive User A sessions'
+        );
+
+        const ownerSess = await fetch(`${baseUrl}/api/local/interview/session?code=${encodeURIComponent(ivCode)}`, {
+          headers: { Authorization: `Bearer ${tokA}` },
+        });
+        assert.strictEqual(ownerSess.status, 200, 'BUG-010f: Session owner can read own interview session');
+      } finally {
+        db.prepare('DELETE FROM interview_transcripts WHERE session_id = ?').run(ivId);
+        db.prepare('DELETE FROM interview_scorecards WHERE session_id = ?').run(ivId);
+        db.prepare('DELETE FROM interview_sessions WHERE id = ?').run(ivId);
+      }
+    } finally {
+      await new Promise((r) => server.close(r));
+    }
+    console.log('OK: BUG-010 regression checks passed');
+  }
+
   closeLocalDb();
   console.log('All security regression checks passed.');
 }

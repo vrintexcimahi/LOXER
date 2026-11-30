@@ -4107,6 +4107,54 @@ async function handleStorageDelete(req, res) {
 // ---------------------------------------------------------------------------
 // AI Live Video/Voice Interview Handlers
 // ---------------------------------------------------------------------------
+function isInterviewSessionOwner(session, authUser) {
+  if (!session || !authUser?.id) return false;
+  if (session.seeker_id && session.seeker_id === authUser.id) return true;
+  if (session.seeker_id) {
+    const prof = queryOne('SELECT user_id FROM seeker_profiles WHERE id = ?', [session.seeker_id]);
+    if (prof && prof.user_id === authUser.id) return true;
+  }
+  if (session.candidate_email && authUser.email && session.candidate_email.trim().toLowerCase() === authUser.email.trim().toLowerCase()) {
+    return true;
+  }
+  if (session.job_id) {
+    const job = queryOne('SELECT company_id FROM job_listings WHERE id = ?', [session.job_id]);
+    if (job?.company_id) {
+      const comp = queryOne('SELECT id FROM companies WHERE id = ? AND user_id = ?', [job.company_id, authUser.id]);
+      const mem = queryOne('SELECT id FROM company_members WHERE company_id = ? AND user_id = ?', [job.company_id, authUser.id]);
+      if (comp || mem) return true;
+    }
+  }
+  return false;
+}
+
+function authorizeInterviewCaller(req, res, sessionIdOrCode = null) {
+  const authUser = verifyUserToken(req);
+  const adminCheck = verifyAdminRequest(req);
+  if (!authUser && !adminCheck.ok) {
+    sendJson(res, 401, { error: 'Autentikasi akun LOXER diperlukan untuk mengakses layanan wawancara AI.' });
+    return { ok: false };
+  }
+
+  if (sessionIdOrCode !== null) {
+    const session = queryOne(
+      'SELECT * FROM interview_sessions WHERE session_code = ? OR id = ?',
+      [sessionIdOrCode, sessionIdOrCode]
+    );
+    if (!session) {
+      sendJson(res, 404, { error: 'Sesi wawancara tidak ditemukan' });
+      return { ok: false };
+    }
+    if (!adminCheck.ok && !isInterviewSessionOwner(session, authUser)) {
+      sendJson(res, 403, { error: 'Akses ditolak: Anda tidak berwenang mengakses sesi wawancara ini.' });
+      return { ok: false };
+    }
+    return { ok: true, authUser, adminCheck, session };
+  }
+
+  return { ok: true, authUser, adminCheck, session: null };
+}
+
 async function handleCreateInterviewSession(req, res) {
   if (req.method !== 'POST') return sendJson(res, 405, { error: 'Method not allowed' });
   const authUser = verifyUserToken(req);
@@ -4127,7 +4175,23 @@ async function handleCreateInterviewSession(req, res) {
     job_id = null,
   } = body || {};
 
-  if (authUser) {
+  if (authUser && !adminCheck.ok) {
+    if (seeker_id && seeker_id !== authUser.id) {
+      const ownProf = queryOne('SELECT id FROM seeker_profiles WHERE id = ? AND user_id = ?', [seeker_id, authUser.id]);
+      let ownJob = false;
+      if (job_id) {
+        const job = queryOne('SELECT company_id FROM job_listings WHERE id = ?', [job_id]);
+        if (job?.company_id) {
+          ownJob = Boolean(
+            queryOne('SELECT id FROM companies WHERE id = ? AND user_id = ?', [job.company_id, authUser.id]) ||
+            queryOne('SELECT id FROM company_members WHERE company_id = ? AND user_id = ?', [job.company_id, authUser.id])
+          );
+        }
+      }
+      if (!ownProf && !ownJob) {
+        return sendJson(res, 403, { error: 'Akses ditolak: Tidak dapat membuat sesi wawancara untuk pengguna lain.' });
+      }
+    }
     if (!seeker_id) seeker_id = authUser.id;
     if ((!candidate_name || candidate_name === 'Kandidat') && authUser.user_metadata?.full_name) {
       candidate_name = authUser.user_metadata.full_name;
@@ -4199,11 +4263,9 @@ async function handleGetInterviewSession(req, res) {
   const code = url.searchParams.get('code') || url.pathname.split('/').pop();
   if (!code) return sendJson(res, 400, { error: 'Kode sesi wawancara wajib diisi' });
 
-  const session = queryOne(
-    `SELECT * FROM interview_sessions WHERE session_code = ? OR id = ?`,
-    [code, code]
-  );
-  if (!session) return sendJson(res, 404, { error: 'Sesi wawancara tidak ditemukan' });
+  const auth = authorizeInterviewCaller(req, res, code);
+  if (!auth.ok) return;
+  const session = auth.session;
 
   let questions = [];
   try { questions = JSON.parse(session.questions_json || '[]'); } catch {}
@@ -4250,8 +4312,9 @@ async function handleRecordInterviewTurn(req, res) {
     return sendJson(res, 400, { error: 'session_id dan candidate_answer wajib diisi' });
   }
 
-  const session = queryOne(`SELECT * FROM interview_sessions WHERE id = ?`, [session_id]);
-  if (!session) return sendJson(res, 404, { error: 'Sesi wawancara tidak ditemukan' });
+  const auth = authorizeInterviewCaller(req, res, session_id);
+  if (!auth.ok) return;
+  const session = auth.session;
 
   let questions = [];
   try { questions = JSON.parse(session.questions_json || '[]'); } catch {}
@@ -4302,8 +4365,9 @@ async function handleEvaluateInterview(req, res) {
   const { session_id } = body || {};
   if (!session_id) return sendJson(res, 400, { error: 'session_id wajib diisi' });
 
-  const session = queryOne(`SELECT * FROM interview_sessions WHERE id = ?`, [session_id]);
-  if (!session) return sendJson(res, 404, { error: 'Sesi tidak ditemukan' });
+  const auth = authorizeInterviewCaller(req, res, session_id);
+  if (!auth.ok) return;
+  const session = auth.session;
 
   // Return existing scorecard if session was already evaluated
   const existingScorecard = queryOne(`SELECT * FROM interview_scorecards WHERE session_id = ?`, [session_id]);
@@ -4379,17 +4443,12 @@ async function handleEvaluateInterview(req, res) {
 }
 
 async function handleListInterviewHistory(req, res) {
+  const auth = authorizeInterviewCaller(req, res, null);
+  if (!auth.ok) return;
+
   const url = new URL(req.url, 'http://localhost');
   const limit = Math.min(50, Math.max(1, parseInt(url.searchParams.get('limit') || '20', 10)));
-  let seekerId = url.searchParams.get('seeker_id');
-
-  // If no seeker_id in query, check if authenticated user token is present
-  if (!seekerId) {
-    const user = verifyUserToken(req);
-    if (user && user.id) {
-      seekerId = user.id;
-    }
-  }
+  let seekerId = auth.adminCheck.ok ? url.searchParams.get('seeker_id') : auth.authUser.id;
 
   let rows;
   const selectCols = `
@@ -4472,6 +4531,8 @@ async function handleListInterviewHistory(req, res) {
 
 async function handleInterviewVoiceTts(req, res) {
   if (req.method !== 'POST') return sendJson(res, 405, { error: 'Method not allowed' });
+  const auth = authorizeInterviewCaller(req, res, null);
+  if (!auth.ok) return;
   const body = await parseJsonBody(req);
   const { text, voice, persona = 'female' } = body || {};
   if (!text) return sendJson(res, 400, { error: 'Teks wajib diisi untuk sintesis suara' });
@@ -4486,6 +4547,8 @@ async function handleInterviewVoiceTts(req, res) {
 
 async function handleInterviewVoiceStt(req, res) {
   if (req.method !== 'POST') return sendJson(res, 405, { error: 'Method not allowed' });
+  const auth = authorizeInterviewCaller(req, res, null);
+  if (!auth.ok) return;
   const body = await parseJsonBody(req);
   const { audio_base64, mime_type = 'audio/webm' } = body || {};
   if (!audio_base64) return sendJson(res, 400, { error: 'audio_base64 wajib diisi' });
@@ -4504,6 +4567,8 @@ async function handleInterviewRtcOffer(req, res) {
   if (req.method !== 'POST') return sendJson(res, 405, { error: 'Method not allowed' });
   const body = await parseJsonBody(req);
   const { session_id, sdp } = body || {};
+  const auth = authorizeInterviewCaller(req, res, session_id || null);
+  if (!auth.ok) return;
   const result = await handleRtcSignalingOffer({ sessionId: session_id, sdpOffer: sdp });
   return sendJson(res, 200, result);
 }
@@ -4512,6 +4577,8 @@ async function handleInterviewRtcCandidate(req, res) {
   if (req.method !== 'POST') return sendJson(res, 405, { error: 'Method not allowed' });
   const body = await parseJsonBody(req);
   const { session_id, candidate } = body || {};
+  const auth = authorizeInterviewCaller(req, res, session_id || null);
+  if (!auth.ok) return;
   const result = handleRtcSignalingCandidate({ sessionId: session_id, candidate });
   return sendJson(res, 200, result);
 }
@@ -4520,6 +4587,8 @@ async function handleInterviewInterruptHandler(req, res) {
   if (req.method !== 'POST') return sendJson(res, 405, { error: 'Method not allowed' });
   const body = await parseJsonBody(req);
   const { session_id } = body || {};
+  const auth = authorizeInterviewCaller(req, res, session_id || null);
+  if (!auth.ok) return;
   const result = handleInterviewInterrupt({ sessionId: session_id });
   return sendJson(res, 200, result);
 }
@@ -4533,8 +4602,9 @@ async function handleInterviewAiRespondTurn(req, res) {
     return sendJson(res, 400, { error: 'session_id dan candidate_answer wajib diisi' });
   }
 
-  const session = queryOne(`SELECT * FROM interview_sessions WHERE id = ?`, [session_id]);
-  if (!session) return sendJson(res, 404, { error: 'Sesi wawancara tidak ditemukan' });
+  const auth = authorizeInterviewCaller(req, res, session_id);
+  if (!auth.ok) return;
+  const session = auth.session;
 
   let questions = [];
   try { questions = JSON.parse(session.questions_json || '[]'); } catch {}
