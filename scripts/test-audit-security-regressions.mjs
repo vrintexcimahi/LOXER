@@ -731,6 +731,41 @@ async function runTests() {
     console.log('OK: BUG-010 regression checks passed');
   }
 
+  // BUG-005: No hardcoded admin passwords or client-forged local-admin tokens in frontend bundle
+  {
+    const clientAuthFiles = [
+      path.join(CWD, 'src', 'pages', 'admin', 'AdminInternalLogin.tsx'),
+      path.join(CWD, 'src', 'pages', 'auth', 'AuthModal.tsx'),
+      path.join(CWD, 'src', 'lib', 'localClient.ts'),
+      path.join(CWD, 'src', 'lib', 'adminUtils.ts'),
+      path.join(CWD, 'src', 'lib', 'appAccessService.ts'),
+      path.join(CWD, 'src', 'lib', 'simSession.ts'),
+      path.join(CWD, 'src', 'pages', 'admin', 'DeveloperWorkbench.tsx'),
+    ];
+    for (const f of clientAuthFiles) {
+      const src = fs.readFileSync(f, 'utf8');
+      assert.ok(
+        !src.includes('kayaraya3+'),
+        `BUG-005a: Plaintext admin password must not appear in ${path.relative(CWD, f)}`
+      );
+      assert.ok(
+        !src.includes('local-admin-vrintex-token-'),
+        `BUG-005b: Fake client-forged admin token must not appear in ${path.relative(CWD, f)}`
+      );
+    }
+    const adminLoginSrc = fs.readFileSync(path.join(CWD, 'src', 'pages', 'admin', 'AdminInternalLogin.tsx'), 'utf8');
+    assert.ok(
+      !adminLoginSrc.includes('if (res.ok && data?.token)'),
+      'BUG-005c: AdminInternalLogin must parse data?.data?.session?.access_token from /api/local/auth/login'
+    );
+    const authModalSrc = fs.readFileSync(path.join(CWD, 'src', 'pages', 'auth', 'AuthModal.tsx'), 'utf8');
+    assert.ok(
+      !authModalSrc.includes('if (error && !isSuperAdminAttempt)'),
+      'BUG-005d: AuthModal must never swallow signIn errors'
+    );
+    console.log('OK: BUG-005 regression checks passed');
+  }
+
   closeLocalDb();
   console.log('All security regression checks passed.');
 }

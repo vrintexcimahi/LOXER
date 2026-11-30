@@ -14,13 +14,12 @@ import {
   Download,
 } from 'lucide-react';
 import { useAuth } from '../../contexts/useAuth';
-import { useAppAccess } from '../../contexts/AppAccessContext';
+import { unlockSuperAdminBypass } from '../../lib/appAccessService';
 import { isDefaultAdminEmail } from '../../lib/constants';
 import { navigateTo } from '../../lib/navigation';
 
 export default function AdminInternalLogin() {
   const { user, userMeta, signIn } = useAuth();
-  const { unlockSuperAdmin } = useAppAccess();
 
   const [emailOrUsername, setEmailOrUsername] = useState('');
   const [password, setPassword] = useState('');
@@ -55,19 +54,20 @@ export default function AdminInternalLogin() {
         body: JSON.stringify({ email: cleanInput, password: cleanPwd }),
       });
 
-      const data = await res.json();
+      const data = await res.json().catch(() => ({}));
+      const accessToken = data?.data?.session?.access_token || data?.token || '';
+      const refreshToken = data?.data?.refresh_token || data?.refresh_token || '';
+      const userObj = data?.data?.user || data?.user;
 
-      if (res.ok && data?.token) {
-        const userObj = data.user;
-        const role = userObj?.role || 'seeker';
+      if (res.ok && accessToken) {
+        const role = userObj?.role || userObj?.user_metadata?.role || 'seeker';
 
-        // Check if role is admin / superadmin or authorized internal email
         const isAdmin =
           role === 'admin' ||
           role === 'superadmin' ||
-          cleanInput.toLowerCase() === 'vrintex' ||
-          cleanInput.toLowerCase() === 'vrintex@loxer.app' ||
-          isDefaultAdminEmail(cleanInput);
+          role === 'marketing' ||
+          role === 'customer_service' ||
+          isDefaultAdminEmail(userObj?.email || cleanInput);
 
         if (!isAdmin) {
           setLoading(false);
@@ -75,49 +75,44 @@ export default function AdminInternalLogin() {
           return;
         }
 
-        // Store tokens
         try {
-          localStorage.setItem('loxer_local_auth_token', data.token);
-          if (data.refresh_token) {
-            localStorage.setItem('loxer_local_refresh_token', data.refresh_token);
+          localStorage.setItem('loxer_local_auth_token', accessToken);
+          localStorage.setItem('loxer_local_auth_token_admin', accessToken);
+          if (userObj) {
+            const serialized = JSON.stringify(userObj);
+            localStorage.setItem('loxer_local_auth_user', serialized);
+            localStorage.setItem('loxer_local_auth_user_admin', serialized);
           }
-          sessionStorage.setItem('loxer_super_admin_bypass', 'true');
-          sessionStorage.setItem('loxer_admin_unlocked', 'true');
-          sessionStorage.setItem('app_admin_unlocked', 'true');
+          if (refreshToken) {
+            localStorage.setItem('loxer_local_refresh_token', refreshToken);
+          }
         } catch {
           // ignore storage error
         }
 
-        // Unlock AppAccessContext
-        unlockSuperAdmin('kayaraya3+');
-
+        unlockSuperAdminBypass();
         setSuccess(true);
         setTimeout(() => {
           navigateTo('/admin/dashboard');
-        }, 800);
+        }, 600);
         return;
       }
 
-      // 2. Fallback to Supabase / AuthContext signIn
+      if (res.status !== 404) {
+        throw new Error(data?.error?.message || data?.message || 'Username/Email atau Password salah.');
+      }
+
+      // 2. Fallback to Supabase signIn only when local auth route is unavailable
       const { error: signInErr } = await signIn(cleanInput, cleanPwd);
       if (signInErr) {
         throw new Error(signInErr.message || 'Kredensial tidak valid.');
       }
 
-      // Unlock superadmin bypass
-      unlockSuperAdmin('kayaraya3+');
-      try {
-        sessionStorage.setItem('loxer_super_admin_bypass', 'true');
-        sessionStorage.setItem('loxer_admin_unlocked', 'true');
-        sessionStorage.setItem('app_admin_unlocked', 'true');
-      } catch {
-        // ignore
-      }
-
+      unlockSuperAdminBypass();
       setSuccess(true);
       setTimeout(() => {
         navigateTo('/admin/dashboard');
-      }, 800);
+      }, 600);
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : 'Gagal memproses login.';
       if (msg.includes('Invalid') || msg.includes('credentials') || msg.includes('password')) {

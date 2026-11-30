@@ -161,8 +161,8 @@ const ROLE_CONFIGS: RoleConfig[] = [
     icon: Shield,
     demoUser: {
       name: 'Super Admin (vrintex)',
-      email: 'vrintex',
-      password: 'kayaraya3+',
+      email: 'vrintex@loxer.app',
+      password: '',
       headline: 'Platform Master Controller & Chief Administrator',
       city: 'System Server',
       stats: 'God Mode Active · Bypass Auth · Full Database Read/Write',

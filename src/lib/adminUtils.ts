@@ -105,28 +105,7 @@ export async function forceRefreshAdminToken(): Promise<string> {
     }
   }
 
-  // 2. Direct login to get fresh signed JWT for superadmin
-  try {
-    const loginRes = await fetch('/api/local/auth/login', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ email: 'vrintex@loxer.app', password: 'kayaraya3+' }),
-    });
-    const loginData = await loginRes.json();
-    if (loginRes.ok && loginData.data?.session?.access_token) {
-      const freshToken = loginData.data.session.access_token;
-      localStorage.setItem('loxer_local_auth_token', freshToken);
-      localStorage.setItem('loxer_local_auth_token_admin', freshToken);
-      if (loginData.data.refresh_token) {
-        localStorage.setItem('loxer_local_refresh_token', loginData.data.refresh_token);
-      }
-      return freshToken;
-    }
-  } catch {
-    // ignore
-  }
-
-  return `local-admin-vrintex-token-${Date.now()}`;
+  return '';
 }
 
 /**

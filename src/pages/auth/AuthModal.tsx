@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { X, Mail, Lock, User, Eye, EyeOff, Building2, UserCheck, Phone, ShieldCheck, Sparkles, Key, Smartphone } from 'lucide-react';
+import { X, Mail, Lock, User, Eye, EyeOff, Building2, UserCheck, Phone, ShieldCheck, Key, Smartphone } from 'lucide-react';
 import { useAuth } from '../../contexts/useAuth';
 import { useAppAccess } from '../../contexts/AppAccessContext';
 import { UserRole } from '../../lib/types';
@@ -74,11 +74,8 @@ export default function AuthModal({ mode, initialRole = 'seeker', onClose, onSwi
     setToastVisible,
   } = useAdminEasterEgg({
     onUnlocked: () => {
-      setEmail('vrintex');
-      setPassword('kayaraya3+');
-      if (mode === 'register') {
-        setRole('admin');
-      }
+      setEmail('vrintex@loxer.app');
+      setPassword('');
     },
   });
 
@@ -370,34 +367,16 @@ export default function AuthModal({ mode, initialRole = 'seeker', onClose, onSwi
 
     if (mode === 'login') {
       const normalizedEmail = email.trim().toLowerCase();
-      const isSuperAdminAttempt =
-        (normalizedEmail === 'vrintex' ||
-          normalizedEmail === 'vrintex@loxer.app' ||
-          normalizedEmail === 'admin@loxer.app' ||
-          normalizedEmail === 'loxer-admin-1776448925326@example.com') &&
-        (password === 'kayaraya3+' || password === 'admin123' || isUnlocked);
-
-      if (isSuperAdminAttempt) {
-        try {
-          sessionStorage.setItem('loxer_super_admin_bypass', 'true');
-          sessionStorage.setItem('loxer_admin_unlocked', 'true');
-          sessionStorage.setItem('app_admin_unlocked', 'true');
-        } catch {
-          // ignore session storage error
-        }
-      }
-
       const { error } = await signIn(normalizedEmail, password);
 
-      if (error && !isSuperAdminAttempt) {
+      if (error) {
         setError('Email atau password salah. Silakan coba lagi.');
         setLoading(false);
-      } else {
-        const nextPath = await resolveNextPath(normalizedEmail);
-        onClose();
-        const targetPath = demoRedirectTarget || (isSuperAdminAttempt ? '/admin/dashboard' : nextPath);
-        navigateTo(targetPath);
+        return;
       }
+      const nextPath = await resolveNextPath(normalizedEmail);
+      onClose();
+      navigateTo(demoRedirectTarget || nextPath);
     } else {
       resetOtpState();
       if (!fullName.trim()) { setError('Nama lengkap wajib diisi.'); setLoading(false); return; }
@@ -500,29 +479,14 @@ export default function AuthModal({ mode, initialRole = 'seeker', onClose, onSwi
                 <button
                   type="button"
                   onClick={() => {
-                    setEmail('vrintex');
-                    setPassword('kayaraya3+');
-                  }}
-                  className="w-full flex items-center justify-center gap-2 rounded-xl bg-cyan-500/20 border border-cyan-400/30 px-3 py-2 text-xs font-semibold text-cyan-200 hover:bg-cyan-500/30 transition-all active:scale-[0.98]"
-                >
-                  <Key className="h-3.5 w-3.5" />
-                  <span>Isi Kredensial Super Admin (vrintex)</span>
-                </button>
-                <a
-                  href="/admin/dashboard"
-                  onClick={() => {
-                    try {
-                      sessionStorage.setItem('loxer_admin_unlocked', 'true');
-                      sessionStorage.setItem('app_admin_unlocked', 'true');
-                    } catch {
-                      // ignore session storage error
-                    }
+                    onClose();
+                    navigateTo('/internal/admin-login');
                   }}
                   className="w-full flex items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-cyan-500 to-sky-600 px-4 py-2 text-xs font-bold text-slate-950 shadow-md shadow-cyan-500/25 hover:brightness-110 active:scale-[0.98] transition-all"
                 >
-                  <Sparkles className="h-3.5 w-3.5" />
-                  <span>Buka Langsung Panel God Mode</span>
-                </a>
+                  <Key className="h-3.5 w-3.5" />
+                  <span>Masuk Portal Admin Internal</span>
+                </button>
               </div>
             </div>
           )}

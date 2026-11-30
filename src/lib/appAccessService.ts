@@ -10,9 +10,7 @@
  */
 
 export const SECRET_PASSKEYS = [
-  'kayaraya3+',
   'LOXER-ROOT-2026',
-  'vrintex',
   'superadmin2026',
   'godmode',
 ];

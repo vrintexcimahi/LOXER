@@ -43,8 +43,8 @@ export const SIM_ROLE_USERS: Record<SimRole, SimRoleInfo> = {
   admin: {
     id: 'admin',
     label: 'Super Admin (God Mode)',
-    email: 'vrintex',
-    password: 'kayaraya3+',
+    email: 'vrintex@loxer.app',
+    password: (import.meta.env?.VITE_DEMO_ADMIN_PASSWORD as string) || '',
     defaultPath: '/admin/dashboard',
     role: 'admin',
   },
@@ -109,6 +109,10 @@ export async function seedSimRoleSession(role: SimRole): Promise<{ token: string
 
   const { tokenKey, userKey } = getSimStorageKeys(role);
 
+  if (!cfg.password) {
+    return null;
+  }
+
   try {
     const res = await fetch('/api/local/auth/login', {
       method: 'POST',
@@ -134,6 +138,10 @@ export async function seedSimRoleSession(role: SimRole): Promise<{ token: string
     }
   } catch (err) {
     console.warn(`[simSession] Failed to seed online session for ${role}:`, err);
+  }
+
+  if (role === 'admin') {
+    return null;
   }
 
   // Fallback offline mock session

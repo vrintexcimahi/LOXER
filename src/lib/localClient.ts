@@ -365,14 +365,6 @@ export const localClient = {
     },
 
     async signInWithPassword(credentials: { email: string; password: string }) {
-      const normalizedEmail = (credentials.email || '').trim().toLowerCase();
-      const isSuperAdminCreds =
-        (normalizedEmail === 'vrintex' ||
-          normalizedEmail === 'vrintex@loxer.app' ||
-          normalizedEmail === 'admin@loxer.app' ||
-          normalizedEmail === 'loxer-admin-1776448925326@example.com') &&
-        (credentials.password === 'kayaraya3+' || credentials.password === 'admin123');
-
       try {
         const res = await fetch('/api/local/auth/login', {
           method: 'POST',
@@ -383,45 +375,25 @@ export const localClient = {
         if (res.ok && !result.error && result.data?.session?.access_token) {
           localStorage.setItem(getActiveTokenKey(), result.data.session.access_token);
           localStorage.setItem(getActiveUserKey(), JSON.stringify(result.data.user));
-          try {
-            sessionStorage.setItem('loxer_admin_unlocked', 'true');
-            sessionStorage.setItem('app_admin_unlocked', 'true');
-          } catch {
-            // ignore session storage error
+          const signedRole = result.data.user?.role || result.data.user?.user_metadata?.role;
+          if (signedRole === 'admin' || signedRole === 'superadmin') {
+            try {
+              sessionStorage.setItem('loxer_admin_unlocked', 'true');
+              sessionStorage.setItem('app_admin_unlocked', 'true');
+            } catch {
+              // ignore session storage error
+            }
           }
           notifyAuthChange('SIGNED_IN', result.data.session);
           return { data: result.data, error: null };
         }
+        return {
+          data: { user: null, session: null },
+          error: new Error(result?.error?.message || 'Email atau password salah.'),
+        };
       } catch {
-        // network or server error fallback below
+        return { data: { user: null, session: null }, error: new Error('Gagal terhubung ke server autentikasi.') };
       }
-
-      if (isSuperAdminCreds) {
-        const adminUser: LocalUser = {
-          id: 'admin-vrintex-root',
-          email: 'vrintex@loxer.app',
-          user_metadata: { role: 'admin' },
-          role: 'admin',
-          created_at: new Date().toISOString(),
-        };
-        const adminSession: LocalSession = {
-          access_token: 'local-admin-vrintex-token-' + Date.now(),
-          token_type: 'bearer',
-          user: adminUser,
-        };
-        localStorage.setItem(getActiveTokenKey(), adminSession.access_token);
-        localStorage.setItem(getActiveUserKey(), JSON.stringify(adminUser));
-        try {
-          sessionStorage.setItem('loxer_admin_unlocked', 'true');
-          sessionStorage.setItem('app_admin_unlocked', 'true');
-        } catch {
-          // ignore session storage error
-        }
-        notifyAuthChange('SIGNED_IN', adminSession);
-        return { data: { user: adminUser, session: adminSession }, error: null };
-      }
-
-      return { data: { user: null, session: null }, error: new Error('Email atau password salah.') };
     },
 
     async signInWithOAuth(options?: { provider?: string; options?: { redirectTo?: string; queryParams?: Record<string, string> } }) {
@@ -541,44 +513,6 @@ export const localClient = {
               access_token: result.data.access_token,
               token_type: 'bearer',
               user: (result.data.user as LocalUser) || null,
-            };
-            notifyAuthChange('SIGNED_IN', session);
-            return { data: { session }, error: null };
-          }
-        } catch {
-          // ignore
-        }
-      }
-
-      // If unlocked super admin, auto-acquire signed JWT
-      const isUnlocked =
-        sessionStorage.getItem('loxer_admin_unlocked') === 'true' ||
-        sessionStorage.getItem('loxer_super_admin_bypass') === 'true' ||
-        sessionStorage.getItem('app_admin_unlocked') === 'true';
-
-      if (isUnlocked) {
-        try {
-          const loginRes = await fetch('/api/local/auth/login', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ email: 'vrintex@loxer.app', password: 'kayaraya3+' }),
-          });
-          const loginData = await loginRes.json();
-          if (loginRes.ok && loginData.data?.session?.access_token) {
-            const freshToken = loginData.data.session.access_token;
-            const tokenKey = getActiveTokenKey();
-            const userKey = getActiveUserKey();
-            localStorage.setItem(tokenKey, freshToken);
-            if (loginData.data.user) {
-              localStorage.setItem(userKey, JSON.stringify(loginData.data.user));
-            }
-            if (loginData.data.refresh_token) {
-              localStorage.setItem('loxer_local_refresh_token', loginData.data.refresh_token);
-            }
-            const session: LocalSession = {
-              access_token: freshToken,
-              token_type: 'bearer',
-              user: (loginData.data.user as LocalUser) || null,
             };
             notifyAuthChange('SIGNED_IN', session);
             return { data: { session }, error: null };
