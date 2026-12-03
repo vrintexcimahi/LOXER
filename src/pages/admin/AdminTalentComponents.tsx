@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback, useMemo } from 'react';
+import { useState, useEffect, useCallback, useMemo, lazy, Suspense } from 'react';
 import {
   Users,
   Briefcase,
@@ -35,7 +35,9 @@ import { getDefaultPixarAvatar } from '../../lib/avatarService';
 import ProtectedTalentChatModal from '../../components/marketplace/ProtectedTalentChatModal';
 import ImageViewerModal from '../../components/ui/ImageViewerModal';
 import { openImageSafelyInNewTab } from '../../lib/imageViewerHelper';
-import { BulkSmartCvManager } from './BulkSmartCvManager';
+const BulkSmartCvManager = lazy(() =>
+  import('./BulkSmartCvManager').then((m) => ({ default: m.BulkSmartCvManager }))
+);
 import { PdfDocumentSplitter } from './PdfDocumentSplitter';
 import { AdminRegeneratePhotoModal } from './AdminRegeneratePhotoModal';
 import { AdminTalentArchiveModal } from './AdminTalentArchiveModal';
@@ -1549,11 +1551,13 @@ export function SmartAddCvSection({
 
   return (
     <div className="space-y-6 animate-fade-in">
-      <BulkSmartCvManager
-        onToast={onToast}
-        onSaved={onSaved}
-        existingTalents={dbTalents}
-      />
+      <Suspense fallback={<SkeletonBlock className="h-72" />}>
+        <BulkSmartCvManager
+          onToast={onToast}
+          onSaved={onSaved}
+          existingTalents={dbTalents}
+        />
+      </Suspense>
     </div>
   );
 }

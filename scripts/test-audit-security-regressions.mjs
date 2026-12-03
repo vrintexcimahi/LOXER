@@ -911,6 +911,17 @@ async function runTests() {
     console.log('OK: Consolidated formatter unit checks passed');
   }
 
+  // ADMIN-BUNDLE-SPLIT: AdminDashboard shell must keep tabs lazy-loaded and isolate Recharts
+  {
+    const adminDashSrc = fs.readFileSync(path.join(CWD, 'src', 'pages', 'admin', 'AdminDashboard.tsx'), 'utf8');
+    assert.ok(!adminDashSrc.includes("from 'recharts'"), 'AdminDashboard shell must not statically import recharts');
+    assert.ok(adminDashSrc.includes("import('./tabs/AdminOverviewTab')"), 'AdminDashboard must lazy-load AdminOverviewTab');
+    assert.ok(adminDashSrc.includes("import('./tabs/AdminUsersTab')"), 'AdminDashboard must lazy-load AdminUsersTab');
+    const overviewTabSrc = fs.readFileSync(path.join(CWD, 'src', 'pages', 'admin', 'tabs', 'AdminOverviewTab.tsx'), 'utf8');
+    assert.ok(overviewTabSrc.includes("from 'recharts'"), 'AdminOverviewTab owns chart imports');
+    console.log('OK: AdminDashboard modular lazy split verified');
+  }
+
   closeLocalDb();
   console.log('All security regression checks passed.');
 }
