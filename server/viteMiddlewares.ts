@@ -1,6 +1,7 @@
 import { IncomingMessage, ServerResponse } from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
+import { gzipSync } from 'node:zlib';
 import type { PreviewServer, ViteDevServer } from 'vite';
 import { createClient } from '@supabase/supabase-js';
 import { searchUnifiedJobs } from '../services/unifiedJobService.js';
@@ -925,8 +926,95 @@ function createApkDownloadMiddleware() {
   };
 }
 
+const svgGzipCache = new Map<string, { mtimeMs: number; gz: Buffer; rawLen: number }>();
+const MAX_SVG_GZIP_CACHE = 40;
+
+export function createCompressedSvgMiddleware() {
+  const dirs = [
+    path.resolve(process.cwd(), 'dist', 'templates', 'cv'),
+    path.resolve(process.cwd(), 'public', 'templates', 'cv'),
+  ];
+
+  return (req: IncomingMessage, res: ServerResponse, next: () => void) => {
+    if (req.method !== 'GET' && req.method !== 'HEAD') {
+      next();
+      return;
+    }
+
+    const urlPath = (req.url || '').split('?')[0];
+    if (!urlPath.startsWith('/templates/cv/') || !urlPath.toLowerCase().endsWith('.svg')) {
+      next();
+      return;
+    }
+
+    const acceptEncoding = String(req.headers['accept-encoding'] || '').toLowerCase();
+    if (!acceptEncoding.includes('gzip')) {
+      next();
+      return;
+    }
+
+    let relName = '';
+    try {
+      relName = decodeURIComponent(urlPath.slice('/templates/cv/'.length));
+    } catch {
+      res.statusCode = 400;
+      res.end('Bad Request');
+      return;
+    }
+
+    if (!relName || relName.includes('\0') || relName.includes('..') || path.isAbsolute(relName)) {
+      res.statusCode = 403;
+      res.end('Forbidden');
+      return;
+    }
+
+    for (const baseDir of dirs) {
+      const candidate = path.resolve(baseDir, relName);
+      if (!candidate.startsWith(baseDir + path.sep)) {
+        continue;
+      }
+      if (!fs.existsSync(candidate)) {
+        continue;
+      }
+      const stat = fs.statSync(candidate);
+      if (!stat.isFile()) {
+        continue;
+      }
+
+      let cached = svgGzipCache.get(candidate);
+      if (!cached || cached.mtimeMs !== stat.mtimeMs) {
+        const raw = fs.readFileSync(candidate);
+        const gz = gzipSync(raw, { level: 6 });
+        if (svgGzipCache.size >= MAX_SVG_GZIP_CACHE) {
+          const oldestKey = svgGzipCache.keys().next().value;
+          if (oldestKey) svgGzipCache.delete(oldestKey);
+        }
+        cached = { mtimeMs: stat.mtimeMs, gz, rawLen: raw.length };
+        svgGzipCache.set(candidate, cached);
+      }
+
+      res.writeHead(200, {
+        'Content-Type': 'image/svg+xml; charset=utf-8',
+        'Content-Encoding': 'gzip',
+        Vary: 'Accept-Encoding',
+        'Cache-Control': 'public, max-age=604800',
+        'Content-Length': cached.gz.length,
+        'X-Uncompressed-Length': cached.rawLen,
+      });
+      if (req.method === 'HEAD') {
+        res.end();
+      } else {
+        res.end(cached.gz);
+      }
+      return;
+    }
+
+    next();
+  };
+}
+
 /**
- * Registers security headers, static APK downloads, local DB APIs, and proxy middlewares
+ * Registers security headers, static APK downloads, gzip SVG templates, local DB APIs, and proxy middlewares
  * shared identically by Vite dev and preview servers.
  */
 export function registerLoxerMiddlewares(
@@ -951,6 +1039,7 @@ export function registerLoxerMiddlewares(
     next();
   });
   server.middlewares.use(createApkDownloadMiddleware());
+  server.middlewares.use(createCompressedSvgMiddleware());
   server.middlewares.use(localDbMiddleware);
   server.middlewares.use(smartJobExtractMiddleware);
   server.middlewares.use(smartCvExtractMiddleware);

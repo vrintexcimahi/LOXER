@@ -1049,6 +1049,57 @@ async function runTests() {
     console.log('OK: BUG-020 regression checks passed');
   }
 
+  // SVG-GZIP & CHECK-ENV: Verify compressed SVG streaming middleware & env preflight validator
+  {
+    const { execFileSync } = await import('node:child_process');
+    const { createCompressedSvgMiddleware } = await import('../server/viteMiddlewares.ts');
+    const svgMw = createCompressedSvgMiddleware();
+    const { server, baseUrl } = await createMiddlewareServer(svgMw);
+    try {
+      const targetUrl = `${baseUrl}/templates/cv/${encodeURIComponent('pro.svg')}`;
+      const res = await fetch(targetUrl, { headers: { 'Accept-Encoding': 'gzip' } });
+      assert.strictEqual(res.status, 200, 'SVG gzip middleware must return 200 for pro.svg');
+      const rawXml = await res.text();
+      assert.ok(rawXml.includes('<svg'), 'Decompressed response must be valid SVG XML');
+      const uncompLen = Number(res.headers.get('x-uncompressed-length') || '0');
+      const contentLen = Number(res.headers.get('content-length') || '0');
+      assert.ok(uncompLen > 0 && contentLen > 0 && contentLen < uncompLen, 'Gzip Content-Length must be smaller than raw SVG');
+
+      // Block traversal attempt cleanly with 403 or 404
+      const travRes = await fetch(`${baseUrl}/templates/cv/..%2f..%2fpackage.json.svg`, {
+        headers: { 'Accept-Encoding': 'gzip' },
+      });
+      assert.ok(travRes.status === 403 || travRes.status === 404, `Traversal must be blocked (got ${travRes.status})`);
+    } finally {
+      await new Promise((r) => server.close(r));
+    }
+
+    // Verify check-env strict mode fails when JWT_SECRET missing and passes with >= 32 char secret
+    let strictFailedAsExpected = false;
+    try {
+      execFileSync(process.execPath, [path.join(CWD, 'scripts', 'check-env.mjs'), '--strict'], {
+        env: { ...process.env, NODE_ENV: 'production', JWT_SECRET: '', ALLOW_LOCAL_ADMIN_BYPASS: 'false' },
+        stdio: 'pipe',
+      });
+    } catch {
+      strictFailedAsExpected = true;
+    }
+    assert.ok(strictFailedAsExpected, 'check-env --strict must reject unset JWT_SECRET');
+
+    const okOut = execFileSync(process.execPath, [path.join(CWD, 'scripts', 'check-env.mjs'), '--strict'], {
+      env: {
+        ...process.env,
+        NODE_ENV: 'production',
+        JWT_SECRET: '0123456789abcdef0123456789abcdef',
+        ALLOW_LOCAL_ADMIN_BYPASS: 'false',
+        ROUTER_API_KEY: 'test-key-present',
+      },
+      encoding: 'utf8',
+    });
+    assert.ok(okOut.includes('Preflight PASS.'), 'check-env --strict must pass with valid production config');
+    console.log('OK: SVG gzip middleware & check-env strict preflight checks passed');
+  }
+
   closeLocalDb();
   console.log('All security regression checks passed.');
 }
