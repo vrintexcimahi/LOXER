@@ -975,6 +975,46 @@ async function runTests() {
     console.log('OK: All referenced public assets verified on disk');
   }
 
+  // BUG-019: No hardcoded admin backdoor password fallback on server login or smart extractors
+  {
+    for (const rel of [
+      'server/handlers/authHandlers.js',
+      'server/handlers/smartExtractHandlers.js',
+      'server/localApiHandler.js',
+    ]) {
+      const content = fs.readFileSync(path.join(CWD, rel), 'utf8');
+      assert.ok(!content.includes('kayaraya3+'), `BUG-019a: Hardcoded admin password must not appear in ${rel}`);
+    }
+    const { createLocalDbMiddleware } = await import('../server/localApiHandler.js');
+    const { hashPassword } = await import('../server/localDb.js');
+    const db = getLocalDb();
+    const mw = createLocalDbMiddleware({ VITE_USE_LOCAL_DB: 'true' });
+    const { server, baseUrl } = await createMiddlewareServer(mw);
+    const origRow = db.prepare("SELECT id, password_hash FROM users WHERE email = 'vrintex@loxer.app'").get();
+    try {
+      if (origRow) {
+        const rotatedHash = hashPassword('RotatedUltraStrong!999');
+        db.prepare('UPDATE users SET password_hash = ? WHERE id = ?').run(rotatedHash, origRow.id);
+        const loginRes = await fetch(`${baseUrl}/api/local/auth/login`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ email: 'vrintex@loxer.app', password: 'kayaraya3+' }),
+        });
+        assert.strictEqual(
+          loginRes.status,
+          400,
+          `BUG-019b: Rotated admin password must reject legacy default password (got ${loginRes.status})`
+        );
+      }
+    } finally {
+      if (origRow) {
+        db.prepare('UPDATE users SET password_hash = ? WHERE id = ?').run(origRow.password_hash, origRow.id);
+      }
+      await new Promise((r) => server.close(r));
+    }
+    console.log('OK: BUG-019 regression checks passed');
+  }
+
   closeLocalDb();
   console.log('All security regression checks passed.');
 }

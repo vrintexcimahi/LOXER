@@ -151,7 +151,7 @@ export async function handleAdminPublishSmartJob(req, res) {
         } else {
           companyUserId = companyUserId || 'admin-vrintex-root';
           const userEmail = callerMeta?.email || 'vrintex@loxer.app';
-          const dummyHash = hashPassword('kayaraya3+');
+          const dummyHash = hashPassword(crypto.randomBytes(24).toString('hex'));
           try {
             execute(
               'INSERT OR IGNORE INTO users (id, email, password_hash, created_at) VALUES (?, ?, ?, ?)',

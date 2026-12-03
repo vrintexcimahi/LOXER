@@ -141,19 +141,21 @@ export async function handleSignIn(req, res) {
     });
   }
 
-  const superAdminSecret = process.env.ADMIN_INITIAL_PASSWORD || 'kayaraya3+';
-  const isSuperAdminMatch =
-    (email === 'vrintex' || email === 'vrintex@loxer.app' || email === 'admin@loxer.app') &&
-    password === superAdminSecret;
-
+  const explicitBootstrapPassword = process.env.ADMIN_INITIAL_PASSWORD || '';
   let user = queryOne('SELECT * FROM users WHERE email = ?', [email]);
   if (!user && (email === 'vrintex' || email === 'vrintex@loxer.app')) {
     user = queryOne('SELECT * FROM users WHERE email = ? OR email = ?', ['vrintex', 'vrintex@loxer.app']);
   }
 
-  if (isSuperAdminMatch && (!user || !verifyPassword(password, user.password_hash))) {
-    const adminId = 'admin-vrintex-root';
-    const hash = hashPassword(superAdminSecret);
+  const isSuperAdminBootstrap =
+    Boolean(explicitBootstrapPassword) &&
+    (email === 'vrintex' || email === 'vrintex@loxer.app') &&
+    password === explicitBootstrapPassword &&
+    (!user || !user.password_hash);
+
+  if (isSuperAdminBootstrap) {
+    const adminId = user?.id || 'admin-vrintex-root';
+    const hash = hashPassword(explicitBootstrapPassword);
     execute('INSERT OR REPLACE INTO users (id, email, password_hash, created_at) VALUES (?, ?, ?, ?)', [
       adminId,
       'vrintex@loxer.app',
@@ -169,8 +171,7 @@ export async function handleSignIn(req, res) {
     user = queryOne('SELECT * FROM users WHERE email = ?', ['vrintex@loxer.app']);
   }
 
-
-  if (!user || (!isSuperAdminMatch && !verifyPassword(password, user.password_hash))) {
+  if (!user || !verifyPassword(password, user.password_hash)) {
     const lockoutState = accountLockoutManager.recordFailure(email);
     // Jangan reset counter saat gagal — counter sudah di-increment oleh checkLoginRateLimit
     return sendJson(res, 400, {
