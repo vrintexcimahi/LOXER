@@ -453,14 +453,15 @@ async function runTests() {
 
   // BUG-007: No shell-interpolated execSync in publish-smart-job poster censoring
   {
+    const smartExtractSrc = fs.readFileSync(path.join(CWD, 'server', 'handlers', 'smartExtractHandlers.js'), 'utf8');
     const localApiSrc = fs.readFileSync(path.join(CWD, 'server', 'localApiHandler.js'), 'utf8');
     const legacyPubSrc = fs.readFileSync(path.join(CWD, 'api-legacy', 'admin', 'publish-smart-job.js'), 'utf8');
     assert.ok(
-      !localApiSrc.includes('execSync(') && !legacyPubSrc.includes('execSync('),
+      !smartExtractSrc.includes('execSync(') && !localApiSrc.includes('execSync(') && !legacyPubSrc.includes('execSync('),
       'BUG-007a: Shell-interpolated execSync must not exist in poster censoring handlers'
     );
     assert.ok(
-      localApiSrc.includes('execFile') && legacyPubSrc.includes('execFile'),
+      smartExtractSrc.includes('execFile') && legacyPubSrc.includes('execFile'),
       'BUG-007b: Poster censoring must use non-shell async execFile'
     );
     console.log('OK: BUG-007 regression checks passed');
@@ -516,9 +517,16 @@ async function runTests() {
 
   // BUG-014: No hardcoded third-party API keys in source or client direct Imagen secret exposure
   {
+    const serverHandlerFiles = fs.existsSync(path.join(CWD, 'server', 'handlers'))
+      ? fs
+          .readdirSync(path.join(CWD, 'server', 'handlers'))
+          .filter((f) => f.endsWith('.js'))
+          .map((f) => path.join(CWD, 'server', 'handlers', f))
+      : [];
     const filesToScan = [
       path.join(CWD, 'src', 'lib', 'aiPhotoEnhancerService.ts'),
       path.join(CWD, 'server', 'localApiHandler.js'),
+      ...serverHandlerFiles,
       path.join(CWD, 'server', 'interviewService.js'),
       path.join(CWD, 'server', 'documentVerificationService.js'),
       path.join(CWD, 'services', 'smartJobExtractorService.js'),
