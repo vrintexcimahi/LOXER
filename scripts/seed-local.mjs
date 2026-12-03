@@ -40,13 +40,21 @@ export async function seedDatabase() {
     console.log(`ℹ️ Super Admin vrintex diperbarui: ${VRINTEX_USER} (password: kayaraya3+)`);
   }
 
-  // Also ensure fixed root admin (admin-vrintex-root) exists for simulator/bypass authentication
+  // Also ensure fixed root admin (admin-vrintex-root) exists with a real PBKDF2 password hash
+  const rootAdminRow = queryOne("SELECT id, password_hash FROM users WHERE id = 'admin-vrintex-root'");
+  if (!rootAdminRow) {
+    execute(
+      'INSERT INTO users (id, email, password_hash, created_at) VALUES (?, ?, ?, ?)',
+      ['admin-vrintex-root', 'vrintex@loxer.app', vrintexHash, now]
+    );
+  } else {
+    execute(
+      "UPDATE users SET email = 'vrintex@loxer.app', password_hash = ? WHERE id = 'admin-vrintex-root'",
+      [vrintexHash]
+    );
+  }
   execute(
-    'INSERT OR IGNORE INTO users (id, email, password_hash, created_at) VALUES (?, ?, ?, ?)',
-    ['admin-vrintex-root', 'vrintex@loxer.app', vrintexHash, now]
-  );
-  execute(
-    "INSERT OR IGNORE INTO users_meta (id, email, role, created_at, is_banned) VALUES (?, ?, 'superadmin', ?, 0)",
+    "INSERT OR REPLACE INTO users_meta (id, email, role, created_at, is_banned) VALUES (?, ?, 'superadmin', ?, 0)",
     ['admin-vrintex-root', 'vrintex@loxer.app', now]
   );
 
