@@ -1,3 +1,26 @@
+## [2026-12-04] Full-Repo Audit, Security Hardening & Simplifikasi Performa (Audit UltraMax v2)
+
+- **Branch Audit:** `audit/2026-11-30-ultramax` (baseline tag: `audit-baseline-2026-11-30` @ `7ece923efd13e53e685eb6f58fd4729e79b2c345`)
+- **Status:** SELESAI (Clean-Room Verification 100% PASS pada commit `be3c002`).
+- **Ringkasan Perbaikan Bug (`BUG-001`..`BUG-021`):**
+  - Autentikasi & Otorisasi: Menutup bypass admin di production (`BUG-002`), mengisolasi mutasi & baca tabel sensitif di `/api/local/db/query` (`BUG-003`), verifikasi token Google OAuth di server & hapus email spoofing (`BUG-004`), hapus kredensial hardcoded & fake token klien (`BUG-005`), proteksi endpoint `/api/system/settings` + invalidasi `jobSearchCache` (`BUG-006`), fix `BUG-008` `callerId` pada void-stale audit log, otorisasi kepemilikan sesi Live Interview AI (`BUG-010`), hapus hardcoded superadmin fallback `'kayaraya3+'` (`BUG-019`), fail-closed `JWT_SECRET` di production (`BUG-020`), dan perbaikan seed root admin PBKDF2 (`BUG-021`).
+  - Keamanan AI, Eksekusi & Storage: Ganti `execSync` dengan async `execFile` non-shell (`BUG-007`), hapus hardcoded third-party API keys & proxy bypass (`BUG-014`), proteksi path traversal boundary dengan `path.sep` & sanitasi `document_type` (`BUG-015`, `BUG-016`), hilangkan retry storm 4xx & SSRF IP internal/metadata pada extractor (`BUG-017`).
+  - Stabilitas & Kebocoran Resource: Scoped heartbeat `visitor_id`, bounding pagination (`<= 200`), eviksi `RTC_SESSIONS` (`<= 500`), invalidasi archive cache, verifikasi JWT pada `/api/mobile/device` (`BUG-011`, `BUG-013`), tutup kebocoran `AudioContext`/`MediaStream`/resize storm/render-time redirect + SVG escaping (`BUG-018`), serta fix seeder `BUG-001`.
+- **Ringkasan Simplifikasi & Optimasi `[KELAS-B]` (Fungsi Identik, Lebih Ringan & Stabil):**
+  - `ca50bf8`: Menghapus `background-attachment: fixed` (`src/index.css`, `src/glass-theme.css`), membatasi `backdrop-filter` hanya pada permukaan mengambang, serta menghapus aturan belang tabel duplikat di `src/clay-theme.css` (`index-*.css` `239.09 kB -> 238.30 kB`).
+  - `16ffde8`: Mengkonsolidasikan 7 implementasi formatter gaji/tanggal/byte ke `src/lib/formatters.ts` berbasis `Intl` native sehingga menghilangkan dependency runtime `dayjs` (`Browse` chunk `40.17 kB -> 38.09 kB`).
+  - `d905808`: Memecah monolith `AdminDashboard.tsx` (`6891` baris, `544.31 kB`) menjadi shell `690` baris (`25.83 kB` / `7.31 kB` gzip, `-95.3%`) + `adminShared.tsx` + `adminHelpers.ts` + 8 tab `React.lazy`, mengisolasi `vendor-charts` Recharts (`422.39 kB`) hanya ke tab `Overview` & `User Data`, serta lazy-loading `BulkSmartCvManager` (`86.83 kB`).
+  - `5082d4a`: Memecah `server/localApiHandler.js` (`6610` baris -> `787` baris, `-88.1%`) ke 11 modul domain di `server/handlers/*` serta memperbaiki bug scoping `deviceId` pada `handleDeviceRegister`.
+  - `c7f18f0`: Menghapus 174 aset mati/duplikat di `public/` (`147.09 MB`), mengoptimasi 22 avatar review PNG (`-3.58 MB`), mengompres raster base64 tersemat di 29 CV template SVG (`-46.77 MB`), menurunkan ukuran `public/` terlacak dari **`242.75 MB` -> `45.30 MB` (`-81.3%`)**, dan menambahkan `test-audit-security-regressions.mjs` + `ASSET-INTEGRITY` ke `npm run test:audit`.
+- **Verifikasi Clean-Room (Worktree Baru `be3c002` tanpa `.env`):**
+  - `npm ci` -> PASS (323 packages, 11s)
+  - `npm run check:prod` (`tsc --noEmit` + `eslint .` 0 errors/0 warnings + `vite build` 2385 modules 10.51s) -> PASS
+  - `npm run db:seed` -> PASS
+  - `npm run test:local` (10/10 skrip: `test-local-api`, `test-audit-fixes` 70/70, `test_smart_features`, `test-storage-service`, `test-traffic-monitoring` 26/26, `test_auth_interview_pwa` 11/11, `test_interview_evaluations_and_pwa_reengagement` 8/8, `test_certificate_and_audio_recommendations` 6/6, `test-document-verification` 11/11, `test_recommended_features` 10/10) -> PASS
+  - `npm run test:audit` (3/3 skrip: `test-audit-nav-and-cache` 25/25, `test-traffic-monitoring` 26/26, `test-audit-security-regressions` `BUG-002`..`BUG-020` + formatter + bundle split + asset integrity) -> PASS
+
+---
+
 ## [2026-11-04] Implementasi Lanjutan: AI Face Cropping KTP ke Avatar Profil & PWA Web Push Service Worker Notification (REC-PWA-FACE-CROP)
 
 ### Scope / status
