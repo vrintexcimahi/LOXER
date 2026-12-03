@@ -1,3 +1,4 @@
+import { memo } from 'react';
 import { MapPin, Send, Eye, ShieldCheck, Pin, Lock, ArrowUpRight, BadgeCheck } from 'lucide-react';
 import { TalentMarketplacePost } from '../../lib/types';
 import { getDefaultPixarAvatar } from '../../lib/avatarService';
@@ -9,7 +10,7 @@ interface TalentCardProps {
   featured?: boolean;
 }
 
-export default function TalentCard({ talent, onSelect, onOfferJob, featured = false }: TalentCardProps) {
+const TalentCard = memo(function TalentCard({ talent, onSelect, onOfferJob, featured = false }: TalentCardProps) {
   const skills: string[] = Array.isArray(talent.skills)
     ? talent.skills
     : typeof talent.skills === 'string'
@@ -61,6 +62,7 @@ export default function TalentCard({ talent, onSelect, onOfferJob, featured = fa
           alt={fullName}
           className="h-full w-full object-cover object-center transition-transform duration-500 group-hover:scale-105"
           loading="lazy"
+          decoding="async"
           onError={(e) => {
             (e.currentTarget as HTMLImageElement).src = getDefaultPixarAvatar(fullName, undefined, talent.bio);
           }}
@@ -238,4 +240,6 @@ export default function TalentCard({ talent, onSelect, onOfferJob, featured = fa
       </div>
     </div>
   );
-}
+});
+
+export default TalentCard;

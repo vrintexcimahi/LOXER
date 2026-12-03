@@ -1,3 +1,4 @@
+import { memo } from 'react';
 import {
   ArrowUpRight,
   Briefcase,
@@ -45,7 +46,7 @@ function getProviderBadge(site) {
   };
 }
 
-export default function JobCard({ job, onSelectJob }) {
+const JobCard = memo(function JobCard({ job, onSelectJob }) {
   const { requireApp } = useAppAccess();
   const isRemote = (job.locations || '').toLowerCase().includes('remote');
   const provider = getProviderBadge(job.site);
@@ -98,6 +99,7 @@ export default function JobCard({ job, onSelectJob }) {
             alt={job.title}
             className="w-full h-auto object-contain max-h-[360px] sm:max-h-[440px] group-hover:scale-[1.01] transition-transform duration-300"
             loading="lazy"
+            decoding="async"
           />
         </div>
       )}
@@ -127,7 +129,7 @@ export default function JobCard({ job, onSelectJob }) {
         <div className="relative z-10 flex flex-col sm:flex-row sm:items-center gap-1.5 sm:gap-3">
           <div className="w-9 h-9 sm:w-12 sm:h-12 rounded-xl sm:rounded-2xl border border-slate-200 dark:border-white/10 bg-white dark:bg-slate-800 flex items-center justify-center flex-shrink-0 overflow-hidden shadow-sm">
             {logoUrl ? (
-              <img src={logoUrl} alt={companyName} className="w-full h-full object-cover" />
+              <img src={logoUrl} alt={companyName} loading="lazy" decoding="async" className="w-full h-full object-cover" />
             ) : (
               <span className="text-sky-600 dark:text-sky-300 font-black text-sm sm:text-xl">{initial}</span>
             )}
@@ -241,4 +243,6 @@ export default function JobCard({ job, onSelectJob }) {
       </div>
     </div>
   );
-}
+});
+
+export default JobCard;
