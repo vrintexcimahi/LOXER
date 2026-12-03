@@ -930,6 +930,51 @@ async function runTests() {
     console.log('OK: AdminDashboard modular lazy split verified');
   }
 
+  // ASSET-INTEGRITY: Every referenced CV SVG, review avatar, banner, interview asset, and PWA icon exists in public/
+  {
+    const cvTemplatesSrc = fs.readFileSync(path.join(CWD, 'src', 'lib', 'cvTemplates.ts'), 'utf8');
+    const svgUrls = [...cvTemplatesSrc.matchAll(/svgUrl:\s*'([^']+)'/g)].map((m) => m[1]);
+    assert.ok(svgUrls.length >= 25, 'Expected CV template svgUrls in cvTemplates.ts');
+    for (const url of svgUrls) {
+      const diskPath = path.join(CWD, 'public', url.replace(/^\//, ''));
+      assert.ok(fs.existsSync(diskPath), `Missing CV template SVG on disk: ${url}`);
+    }
+
+    const reviewsSrc = fs.readFileSync(path.join(CWD, 'src', 'lib', 'reviews.ts'), 'utf8');
+    const staticAvatars = [...reviewsSrc.matchAll(/avatarPath:\s*'([^']+)'/g)].map((m) => m[1]);
+    for (const url of staticAvatars) {
+      const diskPath = path.join(CWD, 'public', url.replace(/^\//, ''));
+      assert.ok(fs.existsSync(diskPath), `Missing curated review avatar on disk: ${url}`);
+    }
+    const { buildReviews } = await import('../src/lib/reviews.ts');
+    for (const item of buildReviews(60)) {
+      const diskPath = path.join(CWD, 'public', item.avatarPath.replace(/^\//, ''));
+      assert.ok(fs.existsSync(diskPath), `Missing generated review avatar on disk: ${item.avatarPath}`);
+    }
+
+    const webmanifest = JSON.parse(fs.readFileSync(path.join(CWD, 'public', 'site.webmanifest'), 'utf8'));
+    for (const icon of webmanifest.icons || []) {
+      const diskPath = path.join(CWD, 'public', String(icon.src || '').replace(/^\//, ''));
+      assert.ok(fs.existsSync(diskPath), `Missing PWA icon on disk: ${icon.src}`);
+    }
+
+    for (const requiredAsset of [
+      '/banners/banner-1.jpg',
+      '/banners/banner-2.jpg',
+      '/banners/banner-3.jpg',
+      '/interview/recruiter_female_zoom.jpg',
+      '/interview/recruiter_male_zoom.jpg',
+      '/downloads/loxer-app.apk',
+      '/downloads/loxer-admin.apk',
+    ]) {
+      assert.ok(
+        fs.existsSync(path.join(CWD, 'public', requiredAsset.replace(/^\//, ''))),
+        `Missing required public asset: ${requiredAsset}`
+      );
+    }
+    console.log('OK: All referenced public assets verified on disk');
+  }
+
   closeLocalDb();
   console.log('All security regression checks passed.');
 }
