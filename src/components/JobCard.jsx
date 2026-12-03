@@ -1,6 +1,3 @@
-import dayjs from 'dayjs';
-import relativeTime from 'dayjs/plugin/relativeTime';
-import 'dayjs/locale/id';
 import {
   ArrowUpRight,
   Briefcase,
@@ -15,111 +12,7 @@ import {
   Pin,
 } from 'lucide-react';
 import { useAppAccess } from '../contexts/AppAccessContext';
-
-dayjs.extend(relativeTime);
-dayjs.locale('id');
-
-const SALARY_TYPE_LABELS = {
-  Y: '/ tahun',
-  M: '/ bulan',
-  W: '/ minggu',
-  D: '/ hari',
-  H: '/ jam',
-};
-
-function formatRupiah(value) {
-  if (value === null || value === undefined || value === '') return null;
-  const num = Number(value);
-  if (!Number.isFinite(num) || num <= 0) return null;
-  return new Intl.NumberFormat('id-ID', {
-    style: 'currency',
-    currency: 'IDR',
-    maximumFractionDigits: 0,
-  }).format(num);
-}
-
-function normalizeSalaryAmount(rawAmount, currencyCode = 'IDR') {
-  if (rawAmount === null || rawAmount === undefined || rawAmount === '') return null;
-  const num = Number(rawAmount);
-  if (!Number.isFinite(num) || num <= 0) return null;
-
-  const code = (currencyCode || 'IDR').toUpperCase();
-  // Standardize foreign currency to IDR for Indonesian local market
-  if (code === 'USD' || code === '$') {
-    if (num < 100000) {
-      return num * 16000;
-    }
-  } else if (code === 'EUR' || code === '€') {
-    if (num < 100000) {
-      return num * 17500;
-    }
-  }
-  return num;
-}
-
-function formatSalary(job) {
-  const minRaw = job.salary_min;
-  const maxRaw = job.salary_max;
-
-  const min = normalizeSalaryAmount(minRaw, job.salary_currency_code);
-  const max = normalizeSalaryAmount(maxRaw, job.salary_currency_code);
-  const salaryLabel = SALARY_TYPE_LABELS[job.salary_type] || '';
-
-  if (min && max) {
-    return `${formatRupiah(min)} - ${formatRupiah(max)}${salaryLabel ? ' ' + salaryLabel : ''}`.trim();
-  }
-  if (min) {
-    return `Mulai ${formatRupiah(min)}${salaryLabel ? ' ' + salaryLabel : ''}`.trim();
-  }
-  if (max) {
-    return `s/d ${formatRupiah(max)}${salaryLabel ? ' ' + salaryLabel : ''}`.trim();
-  }
-
-  // Handle textual salary field
-  if (job.salary && typeof job.salary === 'string') {
-    const raw = job.salary.trim();
-    const lower = raw.toLowerCase();
-
-    // Check if salary text is placeholder, zero, or unstated
-    if (
-      lower === '0' ||
-      lower.includes('us$0') ||
-      lower.includes('$0') ||
-      lower.includes('rp 0') ||
-      lower.includes('rp0') ||
-      lower === 'gaji tidak dicantumkan' ||
-      lower === 'null' ||
-      lower === 'undefined' ||
-      lower === '-'
-    ) {
-      return 'Kompetitif / Sesuai Pengalaman';
-    }
-
-    // Clean any foreign currency symbol or zero fragments
-    let cleaned = raw
-      .replace(/US\$\s*0(\.00)?/gi, '')
-      .replace(/\$\s*0(\.00)?/g, '')
-      .replace(/USD/gi, 'Rp')
-      .replace(/\$/g, 'Rp ')
-      .trim();
-
-    if (!cleaned || cleaned === '-' || cleaned === 'Rp 0' || cleaned === 'Rp') {
-      return 'Kompetitif / Sesuai Pengalaman';
-    }
-
-    return `${cleaned}${salaryLabel ? ' ' + salaryLabel : ''}`.trim();
-  }
-
-  return 'Kompetitif / Sesuai Pengalaman';
-}
-
-function formatPublishedDate(value) {
-  if (!value) return 'Baru saja';
-  const parsed = dayjs(value);
-  if (parsed.isValid()) return parsed.fromNow();
-  const fallback = dayjs(new Date(value));
-  return fallback.isValid() ? fallback.fromNow() : 'Baru saja';
-}
+import { formatJobCardSalary, formatPublishedRelative } from '../lib/formatters';
 
 function getProviderBadge(site) {
   const normalized = (site || '').toLowerCase();
@@ -280,7 +173,7 @@ export default function JobCard({ job, onSelectJob }) {
             )}
             <span className="hidden sm:flex text-[10px] font-mono text-slate-500 dark:text-slate-300 items-center gap-1">
               <Clock3 className="h-2.5 w-2.5 text-amber-500 dark:text-amber-400" />
-              {formatPublishedDate(job.date)}
+              {formatPublishedRelative(job.date)}
             </span>
           </div>
         </div>
@@ -293,7 +186,7 @@ export default function JobCard({ job, onSelectJob }) {
           <span className="text-[8px] sm:text-[10px] text-slate-500 dark:text-slate-400 font-medium">Gaji:</span>
           <span className="text-[9px] sm:text-xs font-bold text-emerald-700 dark:text-emerald-300 flex items-center gap-1 truncate">
             <Coins className="h-3 w-3 text-emerald-600 dark:text-emerald-400 shrink-0" />
-            <span className="truncate">{formatSalary(job)}</span>
+            <span className="truncate">{formatJobCardSalary(job)}</span>
           </span>
         </div>
 

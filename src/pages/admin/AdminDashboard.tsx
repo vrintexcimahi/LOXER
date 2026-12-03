@@ -88,6 +88,7 @@ import AdminRbacMatrix from './AdminRbacMatrix';
 import RealtimeTrafficTracker from '../../components/admin/RealtimeTrafficTracker';
 import { navigateTo } from '../../lib/navigation';
 import AdminDocumentVerification from './AdminDocumentVerification';
+import { formatFullSalaryRange as formatAdSalary } from '../../lib/formatters';
 
 type AdminTab = 'overview' | 'user-data' | 'devices' | 'users' | 'jobs' | 'applications' | 'documents' | 'companies' | 'logs' | 'integrations';
 type ToastType = 'success' | 'error' | 'info';
@@ -2476,17 +2477,6 @@ const JOB_TYPE_DISPLAY: Record<string, string> = {
   freelance: 'Freelance',
   internship: 'Magang',
 };
-
-function formatAdSalary(min?: number | null, max?: number | null, fallbackText?: string) {
-  const nMin = Number(min || 0);
-  const nMax = Number(max || 0);
-  if (nMin <= 0 && nMax <= 0) return fallbackText || 'Kompetitif / Sesuai Pengalaman';
-  if (nMin > 0 && nMax > 0) {
-    return `Rp ${nMin.toLocaleString('id-ID')} - Rp ${nMax.toLocaleString('id-ID')}`;
-  }
-  if (nMin > 0) return `Mulai Rp ${nMin.toLocaleString('id-ID')}`;
-  return `Hingga Rp ${nMax.toLocaleString('id-ID')}`;
-}
 
 const SMART_JOB_CATEGORIES = [
   'Teknologi & IT',

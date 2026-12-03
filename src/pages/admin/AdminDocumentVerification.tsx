@@ -21,6 +21,7 @@ import {
 import { playTactileChime } from '../../lib/audioToneService';
 import { downloadWatermarkedImage, getWatermarkPatternDataUrl } from '../../lib/watermarkService';
 import { cropFaceFromDocumentImage } from '../../lib/imageCropService';
+import { formatBytes, formatDateTimeId as formatDate } from '../../lib/formatters';
 
 interface VerificationItem {
   id: string;
@@ -74,29 +75,6 @@ const DOCUMENT_CATEGORIES = [
   { id: 'portfolio', label: 'Portofolio' },
   { id: 'other', label: 'Lainnya' },
 ];
-
-function formatBytes(bytes: number): string {
-  if (!bytes) return '0 B';
-  const k = 1024;
-  const sizes = ['B', 'KB', 'MB', 'GB'];
-  const i = Math.floor(Math.log(bytes) / Math.log(k));
-  return `${(bytes / Math.pow(k, i)).toFixed(1)} ${sizes[i]}`;
-}
-
-function formatDate(iso: string): string {
-  if (!iso) return '-';
-  try {
-    return new Date(iso).toLocaleDateString('id-ID', {
-      day: 'numeric',
-      month: 'short',
-      year: 'numeric',
-      hour: '2-digit',
-      minute: '2-digit',
-    });
-  } catch {
-    return iso;
-  }
-}
 
 interface OcrResultData {
   confidence_score?: number | string;

@@ -22,6 +22,7 @@ import {
 import { playVerificationSuccessChime, playTactileChime } from '../../lib/audioToneService';
 import { downloadWatermarkedImage, getWatermarkPatternDataUrl } from '../../lib/watermarkService';
 import { cropFaceFromDocumentImage } from '../../lib/imageCropService';
+import { formatBytes, formatDateTimeId as formatDate } from '../../lib/formatters';
 
 interface OcrResultData {
   confidence_score?: number | string;
@@ -71,30 +72,6 @@ interface VerificationSummary {
   approved_count: number;
   rejected_count: number;
   overall_status: 'incomplete' | 'pending_review' | 'needs_correction' | 'fully_verified';
-}
-
-function formatBytes(bytes: number): string {
-  if (bytes === 0) return '0 B';
-  const k = 1024;
-  const sizes = ['B', 'KB', 'MB', 'GB'];
-  const i = Math.floor(Math.log(bytes) / Math.log(k));
-  return `${(bytes / Math.pow(k, i)).toFixed(1)} ${sizes[i]}`;
-}
-
-function formatDate(iso: string): string {
-  if (!iso) return '-';
-  try {
-    const d = new Date(iso);
-    return d.toLocaleDateString('id-ID', {
-      day: 'numeric',
-      month: 'short',
-      year: 'numeric',
-      hour: '2-digit',
-      minute: '2-digit',
-    });
-  } catch {
-    return iso;
-  }
 }
 
 export default function ApplicantDocumentVerificationSection() {

@@ -882,6 +882,35 @@ async function runTests() {
     console.log('OK: BUG-011 & BUG-013 regression checks passed');
   }
 
+  // FORMATTER-UNIT: Consolidated salary, relative-date & byte formatters
+  {
+    const fmt = await import('../src/lib/formatters.ts');
+    const usd = fmt.formatJobCardSalary({
+      salary_min: 500,
+      salary_max: 800,
+      salary_currency_code: 'USD',
+      salary_type: 'M',
+    });
+    assert.ok(usd.includes('8.000.000') && usd.includes('12.800.000') && usd.includes('/ bulan'), `Unexpected USD salary output: ${usd}`);
+    for (const placeholder of ['0', 'US$0', '$0', 'gaji tidak dicantumkan', 'null', '-']) {
+      assert.strictEqual(
+        fmt.formatJobCardSalary({ salary: placeholder }),
+        'Kompetitif / Sesuai Pengalaman',
+        `Placeholder ${placeholder} must sanitize cleanly`
+      );
+    }
+    assert.strictEqual(fmt.formatCompactSalaryRange(5000000, 8000000, null, 'employer_listings'), 'Rp 5jt - 8jt');
+    assert.strictEqual(fmt.formatCompactSalaryRange(0, 0, null, 'employer_applicants'), 'Nego / Kompetitif');
+    assert.strictEqual(fmt.formatCompactSalaryRange(4500000, null, '0', 'modal'), 'Mulai Rp 4.5 Juta / bulan');
+    assert.strictEqual(fmt.formatFullSalaryRange(4500000, null), 'Mulai Rp 4.500.000');
+    assert.strictEqual(fmt.formatPublishedRelative(null), 'Baru saja');
+    assert.ok(fmt.formatPublishedRelative(new Date(Date.now() - 3 * 3600_000)).includes('jam'));
+    assert.strictEqual(fmt.formatBytes(0), '0 B');
+    assert.strictEqual(fmt.formatBytes(1536), '1.5 KB');
+    assert.strictEqual(fmt.formatDateTimeId(''), '-');
+    console.log('OK: Consolidated formatter unit checks passed');
+  }
+
   closeLocalDb();
   console.log('All security regression checks passed.');
 }

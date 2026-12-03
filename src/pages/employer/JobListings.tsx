@@ -5,6 +5,7 @@ import { supabase } from '../../lib/supabase';
 import { useAuth } from '../../contexts/useAuth';
 import { Company, JobListing, JobStatus } from '../../lib/types';
 import { exportToCsv } from '../../lib/employerFeatures';
+import { formatCompactSalaryRange } from '../../lib/formatters';
 
 const STATUS_TABS: { label: string; value: JobStatus | 'all' }[] = [
   { label: 'Semua', value: 'all' },
@@ -29,12 +30,7 @@ const JOB_TYPE_LABELS: Record<string, string> = {
 };
 
 function formatSalary(min: number, max: number) {
-  const numMin = Number(min) || 0;
-  const numMax = Number(max) || 0;
-  const fmt = (n: number) => (n >= 1000000 ? `${(n / 1000000).toFixed(0)}jt` : `${(n / 1000).toFixed(0)}rb`);
-  if (numMin <= 0 && numMax <= 0) return 'Nego / Kompetitif';
-  if (numMin > 0 && numMax > 0) return `Rp ${fmt(numMin)} - ${fmt(numMax)}`;
-  return numMin > 0 ? `Rp ${fmt(numMin)}+` : `s/d Rp ${fmt(numMax)}`;
+  return formatCompactSalaryRange(min, max, null, 'employer_listings');
 }
 
 export default function JobListings() {
