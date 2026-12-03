@@ -1015,6 +1015,40 @@ async function runTests() {
     console.log('OK: BUG-019 regression checks passed');
   }
 
+  // BUG-020: Production JWT signing/verification must fail closed when JWT_SECRET is unset
+  {
+    const { generateToken, verifyTokenLenient } = await import('../server/localDb.js');
+    const prevNodeEnv = process.env.NODE_ENV;
+    const prevSecret = process.env.JWT_SECRET;
+    const prevFallback = process.env.ALLOW_DEV_JWT_FALLBACK;
+    try {
+      delete process.env.JWT_SECRET;
+      delete process.env.ALLOW_DEV_JWT_FALLBACK;
+      process.env.NODE_ENV = 'development';
+      const devToken = generateToken({ sub: 'u_dev', role: 'admin' });
+
+      process.env.NODE_ENV = 'production';
+      assert.throws(
+        () => generateToken({ sub: 'u_prod', role: 'admin' }),
+        /JWT_SECRET is required/i,
+        'BUG-020a: generateToken must throw in production when JWT_SECRET is unset'
+      );
+      assert.strictEqual(
+        verifyTokenLenient(devToken),
+        null,
+        'BUG-020b: verifyTokenLenient must reject default-secret tokens in production'
+      );
+    } finally {
+      if (prevNodeEnv === undefined) delete process.env.NODE_ENV;
+      else process.env.NODE_ENV = prevNodeEnv;
+      if (prevSecret === undefined) delete process.env.JWT_SECRET;
+      else process.env.JWT_SECRET = prevSecret;
+      if (prevFallback === undefined) delete process.env.ALLOW_DEV_JWT_FALLBACK;
+      else process.env.ALLOW_DEV_JWT_FALLBACK = prevFallback;
+    }
+    console.log('OK: BUG-020 regression checks passed');
+  }
+
   closeLocalDb();
   console.log('All security regression checks passed.');
 }

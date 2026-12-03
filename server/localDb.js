@@ -13,7 +13,15 @@ const DB_FILE = path.join(DATA_DIR, 'loxer.db');
 const BACKUPS_DIR = path.join(DATA_DIR, 'backups');
 const SCHEMA_FILE = path.join(DATA_DIR, 'schema.sql');
 
-export const getJwtSecret = () => process.env.JWT_SECRET || 'loxer-local-jwt-secret-key-2026';
+export const getJwtSecret = () => {
+  if (process.env.JWT_SECRET && process.env.JWT_SECRET.trim()) {
+    return process.env.JWT_SECRET;
+  }
+  if (process.env.NODE_ENV === 'production' && process.env.ALLOW_DEV_JWT_FALLBACK !== 'true') {
+    throw new Error('[SECURITY] JWT_SECRET is required in production.');
+  }
+  return 'loxer-local-jwt-secret-key-2026';
+};
 export const getJwtSecrets = () => {
   const primary = getJwtSecret();
   const secrets = [primary];
@@ -876,7 +884,12 @@ export function verifyTokenLenient(token, graceSeconds = 0) {
   if (parts.length !== 3) return null;
 
   const [encodedHeader, encodedPayload, signature] = parts;
-  const secrets = getJwtSecrets();
+  let secrets;
+  try {
+    secrets = getJwtSecrets();
+  } catch {
+    return null;
+  }
   let isValidSig = false;
 
   for (const sec of secrets) {
