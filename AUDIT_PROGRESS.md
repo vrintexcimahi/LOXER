@@ -1,7 +1,7 @@
 # AUDIT_PROGRESS — 2026-11-30
 Status: COMPLETE
 Branch: audit/2026-11-30-ultramax   Baseline commit: 7ece923efd13e53e685eb6f58fd4729e79b2c345   Tag: audit-baseline-2026-11-30
-HEAD terakhir: be3c002   Update terakhir: 2026-12-04T01:46:30+07:00   Agent: Antigravity (Gemini 4 Hydrogen XHigh)
+HEAD terakhir: 8927ae2   Update terakhir: 2026-12-04T02:03:00+07:00   Agent: Antigravity (Gemini 4 Hydrogen XHigh)
 Modul stack aktif: TypeScript / Node, React / Vite Frontend, SQLite / Supabase PostgreSQL, AI / LLM (9Router), Skrip Server
 Tool & versi: Node v26.5.1 | npm 11.17.0 | TypeScript 5.5.3 | Vite 5.4.21 | ESLint 9.9.1 | Python 3.14.5 (PIL 12.3.0)
 Working tree awal kotor (untracked): stashed via `git stash push -u` -> stash commit `fdca6d2e7e6d290f2657e889cc7d2b9140976fe0` (`data/private_documents/*`, `public/uploads/interview_audio/*`); `google-ai/` adalah sub-repo git terpisah (diabaikan git stash, tidak disentuh).
@@ -78,12 +78,16 @@ Working tree awal kotor (untracked): stashed via `git stash push -u` -> stash co
 | `d905808` | Modularisasi `AdminDashboard.tsx` & isolasi Recharts | Monolith `6891` baris (`544.31 kB` + eager `422.39 kB` `vendor-charts`) | Shell `690` baris (`25.83 kB` / `7.31 kB` gzip, `-95.3%`), 8 lazy tab + `adminHelpers.ts` + `useJobAdsCatalog.ts`, lazy `BulkSmartCvManager` | `eslint --max-warnings 0` + `ADMIN-BUNDLE-SPLIT` + 51 nav/traffic tests + clean-room | `git revert d905808` |
 | `5082d4a` | Modularisasi `server/localApiHandler.js` | Monolith `6610` baris | Gateway `787` baris (`-88.1%`) + 11 modul domain di `server/handlers/*` | 9 backend/integration suites + `eslint no-undef` + clean-room | `git revert 5082d4a` |
 | `c7f18f0` | Optimasi aset `public/` & wire `test:audit` | `242.75 MB` tracked `public/` | `45.30 MB` tracked (`-197.45 MB` / `-81.3%`: -174 dead/dupe files `147.09 MB`, -22 avatars `3.58 MB`, -29 CV SVG rasters `46.77 MB`) + `ASSET-INTEGRITY` | `check:prod` + `test:audit` + clean-room | `git revert c7f18f0` |
+| `e850796` | Hapus dependensi `dayjs` & `npm audit fix` aman | `19` kerentanan audit (1 crit, 4 high inc. `ws`) + `dayjs` di lockfile | `0` kerentanan runtime (`npm audit --omit=dev: 0`), dev total turun `19 -> 2` | `check:prod` + `npm audit --omit=dev` + clean-room | `git revert e850796 && npm ci` |
+| `39c53c2` | Lazy-load sub-tab `AdminCompaniesTab` & chart `AdvancedAnalytics` | `AdminCompaniesTab` `84.03 kB` + eager Recharts | `AdminCompaniesTab` `19.28 kB` (`-77.1%`), `SmartAddJobSection` `32.87 kB`, `AdminJobAdsCatalogSection` `33.77 kB`, `AdvancedAnalyticsChart` `1.25 kB` | `check:prod` + clean-room | `git revert 39c53c2` |
+| `d9bd1c5` | Memoize `JobCard` & `TalentCard` + decoding async | Re-render daftar kartu tanpa memo; decoding logo/foto sinkron | `React.memo` + `loading="lazy" decoding="async"` | `check:prod` + clean-room | `git revert d9bd1c5` |
+| `8927ae2` | Gzip streaming `/templates/cv/*.svg` & `check:env` | Penyajian SVG `33.29 MB` tanpa gzip preview/dev; tanpa preflight check | LRU gzip cache (maks 40 SVG) + path containment + `scripts/check-env.mjs` | `check:prod` + `check:env` + `test:audit` + clean-room | `git revert 8927ae2` |
 
 ## Putaran Sapu Konvergensi
 | Putaran | Temuan baru (Crit/High/Med/Low) | Fix lolos Fase 4? | Konvergen? |
 |---|---|---|---|
 | Putaran 1 | 2 Crit/High + 1 Med (`BUG-019` hardcoded `'kayaraya3+'` auth fallback, `BUG-020` prod `JWT_SECRET` fail-open, `BUG-021` `seed-local.mjs` stub hash no-op) | Ya (`0691010`, `e1f12ca`, `be3c002`) | Ya (`test:local` + `test:audit` clean-room 100% PASS) |
-| Putaran 2 (Clean-Room Final `be3c002`) | 0 Crit / 0 High / 0 Med / 0 Low (`npm ci`, `check:prod`, `db:seed`, `test:local` 10/10, `test:audit` 3/3) | N/A | **CONVERGED** |
+| Putaran 2 (Clean-Room Final `8927ae2`) | 0 Crit / 0 High / 0 Med / 0 Low (`npm ci`, `check:prod`, `db:seed`, `check:env`, `test:local` 10/10, `test:audit` 3/3) | N/A | **CONVERGED** |
 
 ## Dismissed (false positive / dibantah)
 - `public/downloads/*.apk`, `public/uploads/companies/*.png`, `public/delete-account.html`, `public/privacy.html`, `public/.well-known/assetlinks.json`: dipertahankan karena merupakan artifak APK, logo mitra terhubung DB, kebijakan legal Play Store, dan Android Digital Asset Links.
