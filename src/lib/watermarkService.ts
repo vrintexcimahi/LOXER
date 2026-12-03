@@ -4,14 +4,24 @@
  * Protects against identity theft and unauthorized document re-use
  */
 
+function escapeXmlText(value: string): string {
+  return String(value || '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
 /**
  * Generates an encoded SVG data URL representing a diagonal repeating security watermark pattern
  */
 export function getWatermarkPatternDataUrl(label = 'HANYA UNTUK VERIFIKASI LOXER'): string {
+  const safeLabel = escapeXmlText(label);
   const svg = `
     <svg xmlns="http://www.w3.org/2000/svg" width="320" height="200" viewBox="0 0 320 200">
       <text x="30" y="100" fill="rgba(14, 165, 233, 0.16)" font-family="system-ui, sans-serif" font-weight="900" font-size="11" transform="rotate(-25 160 100)" text-anchor="middle" letter-spacing="1">
-        ${label}
+        ${safeLabel}
       </text>
       <text x="30" y="122" fill="rgba(100, 116, 139, 0.14)" font-family="monospace" font-weight="700" font-size="9" transform="rotate(-25 160 100)" text-anchor="middle">
         LOXER SECURE VERIFICATION • SALINAN RESMI

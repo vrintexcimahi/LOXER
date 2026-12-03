@@ -5,7 +5,18 @@
 
 let sharedAudioCtx: AudioContext | null = null;
 
-function getAudioContext(): AudioContext | null {
+export function safeDisconnectNodes(...nodes: Array<AudioNode | null | undefined>): void {
+  for (const node of nodes) {
+    if (!node) continue;
+    try {
+      node.disconnect();
+    } catch {
+      // node already disconnected
+    }
+  }
+}
+
+export function getSharedAudioContext(): AudioContext | null {
   if (typeof window === 'undefined') return null;
   const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
   if (!AudioCtx) return null;
@@ -24,7 +35,7 @@ function getAudioContext(): AudioContext | null {
  */
 export function playVerificationSuccessChime(): void {
   try {
-    const ctx = getAudioContext();
+    const ctx = getSharedAudioContext();
     if (!ctx) return;
 
     const now = ctx.currentTime;
@@ -46,6 +57,9 @@ export function playVerificationSuccessChime(): void {
     gain.gain.linearRampToValueAtTime(0.12, now + 0.08);
     gain.gain.exponentialRampToValueAtTime(0.001, now + 0.9);
 
+    osc.onended = () => {
+      safeDisconnectNodes(osc, gain);
+    };
     osc.start(now);
     osc.stop(now + 0.95);
   } catch (err) {
@@ -59,7 +73,7 @@ export function playVerificationSuccessChime(): void {
  */
 export function playTactileChime(): void {
   try {
-    const ctx = getAudioContext();
+    const ctx = getSharedAudioContext();
     if (!ctx) return;
 
     const now = ctx.currentTime;
@@ -76,6 +90,9 @@ export function playTactileChime(): void {
     gain.gain.setValueAtTime(0.08, now);
     gain.gain.exponentialRampToValueAtTime(0.001, now + 0.22);
 
+    osc.onended = () => {
+      safeDisconnectNodes(osc, gain);
+    };
     osc.start(now);
     osc.stop(now + 0.25);
   } catch (err) {

@@ -54,20 +54,19 @@ import {
   InterviewCertificateData,
 } from '../../lib/interviewCertificateService';
 import { InterviewCertificateModal } from '../../components/interview/InterviewCertificateModal';
+import { getSharedAudioContext, safeDisconnectNodes } from '../../lib/audioToneService';
 
-// Web Audio API Zero-Latency Tone Generator
+// Web Audio API Zero-Latency Tone Generator (reuses shared AudioContext)
 function playAudioTone(type: 'turn_submit' | 'ai_speak' | 'completion' | 'interrupt') {
-  if (typeof window === 'undefined') return;
+  if (typeof window === 'undefined' || type === 'ai_speak') return;
   try {
-    const AudioCtx =
-      window.AudioContext ||
-      (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
-    if (!AudioCtx) return;
-    const ctx = new AudioCtx();
+    const ctx = getSharedAudioContext();
+    if (!ctx) return;
     const osc = ctx.createOscillator();
     const gain = ctx.createGain();
     osc.connect(gain);
     gain.connect(ctx.destination);
+    osc.onended = () => safeDisconnectNodes(osc, gain);
 
     const now = ctx.currentTime;
     if (type === 'turn_submit') {
@@ -78,9 +77,6 @@ function playAudioTone(type: 'turn_submit' | 'ai_speak' | 'completion' | 'interr
       gain.gain.exponentialRampToValueAtTime(0.001, now + 0.18);
       osc.start(now);
       osc.stop(now + 0.2);
-    } else if (type === 'ai_speak') {
-      // Natural human speech starts cleanly without robotic beeps
-      return;
     } else if (type === 'interrupt') {
       osc.type = 'sine';
       osc.frequency.setValueAtTime(350, now);
@@ -173,6 +169,7 @@ export default function LiveInterviewRoom() {
   const mediaStreamRef = useRef<MediaStream | null>(null);
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const recordedAudioChunksRef = useRef<Blob[]>([]);
+  const vadCtxRef = useRef<AudioContext | null>(null);
   const micAnalyserRef = useRef<AnalyserNode | null>(null);
   const micCheckIntervalRef = useRef<any>(null);
   const peerConnectionRef = useRef<RTCPeerConnection | null>(null);
@@ -488,7 +485,11 @@ export default function LiveInterviewRoom() {
         const AudioCtx =
           window.AudioContext ||
           (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+        if (vadCtxRef.current && vadCtxRef.current.state !== 'closed') {
+          vadCtxRef.current.close().catch(() => {});
+        }
         const vadCtx = new AudioCtx();
+        vadCtxRef.current = vadCtx;
         const micSource = vadCtx.createMediaStreamSource(stream);
         const micAnalyser = vadCtx.createAnalyser();
         micAnalyser.fftSize = 256;
@@ -737,6 +738,14 @@ export default function LiveInterviewRoom() {
       if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
         mediaRecorderRef.current.stop();
       }
+      if (vadCtxRef.current && vadCtxRef.current.state !== 'closed') {
+        vadCtxRef.current.close().catch(() => {});
+        vadCtxRef.current = null;
+      }
+      if (audioContextRef.current && audioContextRef.current.state !== 'closed') {
+        audioContextRef.current.close().catch(() => {});
+        audioContextRef.current = null;
+      }
     };
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sessionCodeParam, roleParam, companyParam, candidateParam]);
@@ -894,6 +903,10 @@ export default function LiveInterviewRoom() {
       if (avatarAnimFrameRef.current) {
         cancelAnimationFrame(avatarAnimFrameRef.current);
       }
+      if (avatarStreamRef.current) {
+        avatarStreamRef.current.getTracks().forEach((track) => track.stop());
+        avatarStreamRef.current = null;
+      }
     };
   }, [recruiterPersona]);
 
@@ -903,7 +916,7 @@ export default function LiveInterviewRoom() {
       remoteVideoRef.current.srcObject = avatarStreamRef.current;
       remoteVideoRef.current.play().catch(() => {});
     }
-  });
+  }, [isLoadingSession, recruiterPersona]);
 
   // Ensure local video element stays connected
   useEffect(() => {

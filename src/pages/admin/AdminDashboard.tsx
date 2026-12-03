@@ -274,6 +274,16 @@ export default function AdminDashboard({ tab = 'overview', subTab }: AdminDashbo
     }
   }, [activeTab]);
 
+  useEffect(() => {
+    if (!user || (effectiveRole !== 'admin' && effectiveRole !== 'superadmin')) {
+      if (effectiveRole === 'employer') {
+        navigateTo('/employer/dashboard', true);
+      } else if (effectiveRole === 'seeker') {
+        navigateTo('/seeker/dashboard', true);
+      }
+    }
+  }, [user, effectiveRole]);
+
   const menuItems: AdminMenuItem[] = useMemo(
     () => [
       { key: 'overview', label: 'Dashboard Admin', description: 'Pantau statistik dan kesehatan platform', href: '/admin/dashboard', icon: Home },
@@ -324,12 +334,7 @@ export default function AdminDashboard({ tab = 'overview', subTab }: AdminDashbo
   };
 
   if (!user || (effectiveRole !== 'admin' && effectiveRole !== 'superadmin')) {
-    if (effectiveRole === 'employer') {
-      setTimeout(() => navigateTo('/employer/dashboard', true), 0);
-      return null;
-    }
-    if (effectiveRole === 'seeker') {
-      setTimeout(() => navigateTo('/seeker/dashboard', true), 0);
+    if (effectiveRole === 'employer' || effectiveRole === 'seeker') {
       return null;
     }
     return (

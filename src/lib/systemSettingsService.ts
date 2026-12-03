@@ -5,6 +5,7 @@
  */
 
 import { useState, useEffect, useCallback } from 'react';
+import { getSharedAudioContext, safeDisconnectNodes } from './audioToneService';
 
 export interface ColorThemeSettings {
   preset: string;
@@ -767,14 +768,10 @@ export function playSystemSound(
     }
   }
 
-  // 2. High-Fidelity Web Audio API Synthesizer
+  // 2. High-Fidelity Web Audio API Synthesizer (shared AudioContext prevents hardware context exhaustion)
   try {
-    const AudioContextClass =
-      window.AudioContext ||
-      (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
-    if (!AudioContextClass) return;
-
-    const ctx = new AudioContextClass();
+    const ctx = getSharedAudioContext();
+    if (!ctx) return;
     const now = ctx.currentTime;
     const masterGain = ctx.createGain();
     masterGain.gain.setValueAtTime(vol * 0.35, now);
@@ -802,6 +799,8 @@ export function playSystemSound(
       osc2.connect(gain2);
       gain2.connect(masterGain);
 
+      osc1.onended = () => safeDisconnectNodes(osc1, gain1);
+      osc2.onended = () => safeDisconnectNodes(osc2, gain2, masterGain);
       osc1.start(now);
       osc1.stop(now + 0.2);
       osc2.start(now + 0.09);
@@ -820,6 +819,9 @@ export function playSystemSound(
         gain.gain.exponentialRampToValueAtTime(0.001, start + 0.35);
         osc.connect(gain);
         gain.connect(masterGain);
+        osc.onended = () => {
+          safeDisconnectNodes(osc, gain, idx === freqs.length - 1 ? masterGain : null);
+        };
         osc.start(start);
         osc.stop(start + 0.4);
       });
@@ -834,6 +836,7 @@ export function playSystemSound(
       gain.gain.exponentialRampToValueAtTime(0.001, now + 0.28);
       osc.connect(gain);
       gain.connect(masterGain);
+      osc.onended = () => safeDisconnectNodes(osc, gain, masterGain);
       osc.start(now);
       osc.stop(now + 0.3);
     }

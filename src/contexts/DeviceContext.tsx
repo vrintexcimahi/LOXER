@@ -32,6 +32,10 @@ export function DeviceProvider({ children }: { children: ReactNode }) {
     applyUIProfileToDOM(initial);
     return initial;
   });
+  const deviceRef = useRef<DeviceInfo>(device);
+  useEffect(() => {
+    deviceRef.current = device;
+  }, [device]);
   const [preferences, setPreferences] = useState<UserPreferences | null>(null);
   const [isRegistered, setIsRegistered] = useState(false);
   const lastSentRef = useRef<number>(0);
@@ -118,11 +122,11 @@ export function DeviceProvider({ children }: { children: ReactNode }) {
     };
   }, [registerDevice]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // Re-register and load user preferences when user logs in or changes
+  // Re-register and load user preferences only when user or auth session changes
   useEffect(() => {
     let active = true;
     if (user?.id) {
-      registerDevice(device, true);
+      registerDevice(deviceRef.current, true);
 
       // Hydrate user preferences from backend
       const token = session?.access_token || (typeof window !== 'undefined' ? localStorage.getItem('loxer_local_auth_token') : null);
@@ -148,7 +152,7 @@ export function DeviceProvider({ children }: { children: ReactNode }) {
     return () => {
       active = false;
     };
-  }, [user?.id, device, registerDevice, session?.access_token]);
+  }, [user?.id, registerDevice, session?.access_token]);
 
   // Handle resize and orientation changes
   useEffect(() => {
@@ -186,15 +190,15 @@ export function DeviceProvider({ children }: { children: ReactNode }) {
     };
   }, []);
 
-  // Heartbeat & visibility change
+  // Heartbeat & visibility change (reads deviceRef to avoid listener churn on resize)
   useEffect(() => {
     const interval = window.setInterval(() => {
-      registerDevice(device);
+      registerDevice(deviceRef.current);
     }, HEARTBEAT_INTERVAL_MS);
 
     const handleVisibilityChange = () => {
       if (document.visibilityState === 'visible') {
-        registerDevice(device);
+        registerDevice(deviceRef.current);
       }
     };
 
@@ -204,7 +208,7 @@ export function DeviceProvider({ children }: { children: ReactNode }) {
       window.clearInterval(interval);
       document.removeEventListener('visibilitychange', handleVisibilityChange);
     };
-  }, [device, registerDevice]);
+  }, [registerDevice]);
 
   // Update preferences helper
   const updatePreferences = async (newPrefs: Partial<UserPreferences>) => {

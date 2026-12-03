@@ -187,24 +187,19 @@ function Router() {
       if (isViewOnlyWeb && !isSuperAdmin) {
         openInstallModal('Akses Fitur Live Interview AI');
       }
-      window.history.replaceState({}, '', '/browse');
-      setPath('/browse');
+      navigateTo('/browse', true);
       return;
     }
 
     if (isViewOnlyWeb && (path.startsWith('/seeker/') || path.startsWith('/employer/'))) {
       requireApp('Mengakses Portal Pengguna');
-      window.history.replaceState({}, '', '/browse');
-      setPath('/browse');
+      navigateTo('/browse', true);
     } else if (path === '/seeker/marketplace') {
-      window.history.replaceState({}, '', '/talents');
-      setPath('/talents');
+      navigateTo('/talents', true);
     } else if (path === '/marketplace' || path === '/products') {
-      window.history.replaceState({}, '', '/browse');
-      setPath('/browse');
+      navigateTo('/browse', true);
     } else if (path === '/admin/editor' || path === '/admin/jobs' || path === '/admin/jasa') {
-      window.history.replaceState({}, '', '/admin/dashboard');
-      setPath('/admin/dashboard');
+      navigateTo('/admin/dashboard', true);
     }
   }, [isViewOnlyWeb, path, requireApp, user, isSuperAdmin, openInstallModal]);
 
@@ -291,6 +286,185 @@ function Router() {
     };
   }, []);
 
+  const isRoleAuthorized = (role: 'seeker' | 'employer' | 'admin' | 'superadmin') => {
+    if (role === 'admin' && (isDefaultAdminAccount || isGodModeUnlocked || effectiveRole === 'superadmin' || effectiveRole === 'admin' || isSuperAdmin)) return true;
+    if (role === 'superadmin' && (isDefaultAdminAccount || isGodModeUnlocked || effectiveRole === 'superadmin' || isSuperAdmin)) return true;
+    if (isViewOnlyWeb && (role === 'seeker' || role === 'employer')) return false;
+    if (previewRole === role) return true;
+    if ((previewRole === 'freelancer' || previewRole === 'jasa') && role === 'seeker') return true;
+    return Boolean(user && effectiveRole === role);
+  };
+
+  const normalizedCurrentPath = path.toLowerCase().replace(/\/+$/, '') || '/';
+
+  const resolvePage = () => {
+    if (loading || !configured) return null;
+    if (isViewOnlyWeb && (path.startsWith('/seeker/') || path.startsWith('/employer/'))) {
+      return <Browse />;
+    }
+
+    if (path === '/seeker/dashboard') return isRoleAuthorized('seeker') ? <SeekerDashboard /> : null;
+    if (path === '/browse' || path === '/seeker/browse') return <Browse />;
+    if (path === '/seeker/applications') return isRoleAuthorized('seeker') ? <Applications /> : null;
+    if (path === '/seeker/profile') return isRoleAuthorized('seeker') ? <SeekerProfile /> : null;
+    if (path === '/seeker/marketplace') return <TalentMarketplace />;
+    if (path === '/marketplace' || path === '/products') return <Browse />;
+    if (path === '/talents' || path === '/employer/talents' || path === '/pelamar' || path === '/pelamar-kerja' || path === '/freelance' || path === '/jasa') return <TalentMarketplace />;
+    if (path === '/cv' || path === '/buat-cv' || path === '/cv-maker' || path === '/cv-generator') {
+      return (
+        <Suspense fallback={<FullScreenLoader />}>
+          <CvGenerator />
+        </Suspense>
+      );
+    }
+    if (
+      path === '/interview' ||
+      path.startsWith('/interview/') ||
+      path === '/live-interview' ||
+      path === '/live' ||
+      path.startsWith('/live/') ||
+      path === '/live-call' ||
+      path === '/wawancara' ||
+      path === '/interview-ai' ||
+      path === '/ai-interview'
+    ) {
+      if (!user || (isViewOnlyWeb && !isSuperAdmin)) {
+        return null;
+      }
+
+      return (
+        <Suspense fallback={<FullScreenLoader message="Menyiapkan Ruang Interview AI (Live)..." />}>
+          <LiveInterviewRoom />
+        </Suspense>
+      );
+    }
+    if (path === '/employer/dashboard') return isRoleAuthorized('employer') ? <EmployerDashboard /> : null;
+    if (path === '/employer/jobs') return isRoleAuthorized('employer') ? <JobListings /> : null;
+    if (path === '/employer/jobs/new' || (path.startsWith('/employer/jobs/') && path.endsWith('/edit'))) return isRoleAuthorized('employer') ? <PostJob /> : null;
+    if (path === '/employer/applicants') return isRoleAuthorized('employer') ? <Applicants /> : null;
+    if (path === '/employer/company') return isRoleAuthorized('employer') ? <CompanyProfile /> : null;
+
+    const normalizedPath = normalizedCurrentPath;
+
+    if (
+      normalizedPath === '/superadmin' ||
+      normalizedPath === '/super-admin' ||
+      normalizedPath === '/admin' ||
+      normalizedPath === '/akses/superadmin' ||
+      normalizedPath === '/akses/admin' ||
+      normalizedPath === '/admin-login'
+    ) {
+      if (normalizedPath === '/admin' && (isRoleAuthorized('admin') || isRoleAuthorized('superadmin'))) {
+        return <AdminDashboard tab="overview" />;
+      }
+      return <AdminInternalLogin />;
+    }
+
+    if (normalizedPath.startsWith('/admin/') || normalizedPath === '/admin') {
+      const isSuper = isRoleAuthorized('superadmin');
+      const isAdmin = isRoleAuthorized('admin') || isSuper;
+
+      if (!isAdmin) {
+        return null;
+      }
+
+      const adminPages: Record<string, JSX.Element> = {
+        '/admin/dashboard': <AdminDashboard tab="overview" />,
+        '/admin/users': <AdminDashboard tab="users" />,
+        '/admin/user-data': <AdminDashboard tab="users" subTab="intelligence" />,
+        '/admin/devices': <AdminDashboard tab="users" subTab="devices" />,
+        '/admin/applications': <AdminDashboard tab="applications" />,
+        '/admin/documents': <AdminDashboard tab="documents" />,
+        '/admin/document-verifications': <AdminDashboard tab="documents" />,
+        '/admin/traffic': <AdminDashboard tab="applications" subTab="traffic" />,
+        '/admin/live': <AdminDashboard tab="applications" subTab="traffic" />,
+        '/admin/companies': <AdminDashboard tab="companies" />,
+        '/admin/integrations': <AdminDashboard tab="integrations" />,
+        '/admin/moderation': <ModerationQueue />,
+        '/admin/settings': <AdminSystemSettings />,
+      };
+
+      if (normalizedPath === '/admin/editor' || normalizedPath === '/admin/jobs' || normalizedPath === '/admin/jasa') {
+        return <AdminDashboard tab="overview" />;
+      }
+
+      const superPages: Record<string, JSX.Element> = {
+        '/admin/logs': <LogMonitoring initialTab="audit" />,
+        '/admin/audit-logs': <LogMonitoring initialTab="audit" />,
+        '/admin/audit-log': <LogMonitoring initialTab="audit" />,
+        '/admin/analytics': <AdvancedAnalytics />,
+        '/admin/flags': <FeatureFlags />,
+        '/admin/broadcast': <BroadcastSystem />,
+        '/admin/security': <SecurityCenter />,
+        '/admin/monitoring': <LogMonitoring />,
+        '/admin/backup': <DatabaseBackup />,
+        '/admin/dev-workbench': <DeveloperWorkbench />,
+        '/admin/settings': <AdminSystemSettings />,
+      };
+
+      if (superPages[normalizedPath] && !isSuper && normalizedPath !== '/admin/settings') {
+        return <AdminDashboard tab="overview" />;
+      }
+
+      return adminPages[normalizedPath] || (isSuper ? superPages[normalizedPath] : null) || null;
+    }
+
+    return null;
+  };
+
+  const page = resolvePage();
+
+  const redirectTarget = (() => {
+    if (loading || !configured) return null;
+    const norm = normalizedCurrentPath;
+    if (norm === '/admin' && (isRoleAuthorized('admin') || isRoleAuthorized('superadmin'))) {
+      return '/admin/dashboard';
+    }
+    if (norm.startsWith('/admin/') || norm === '/admin') {
+      const isSuper = isRoleAuthorized('superadmin');
+      const isAdmin = isRoleAuthorized('admin') || isSuper;
+      const isPublicAdminLogin = norm === '/admin' || norm === '/admin-login';
+      if (!isAdmin && !isPublicAdminLogin) {
+        if (effectiveRole === 'employer') return '/employer/dashboard';
+        if (effectiveRole === 'seeker') return '/seeker/dashboard';
+      } else if (isAdmin && !isSuper) {
+        const superOnly = [
+          '/admin/logs', '/admin/audit-logs', '/admin/audit-log', '/admin/analytics',
+          '/admin/flags', '/admin/broadcast', '/admin/security', '/admin/monitoring',
+          '/admin/backup', '/admin/dev-workbench',
+        ];
+        if (superOnly.includes(norm)) return '/admin/dashboard';
+      }
+    }
+    if (page === null && path !== '/') {
+      const isAuthEntry = (path === '/login' || path === '/register') && !user;
+      const isStaffEntry =
+        norm === '/superadmin' ||
+        norm === '/super-admin' ||
+        norm === '/admin' ||
+        norm === '/akses/superadmin' ||
+        norm === '/akses/admin' ||
+        norm === '/admin-login';
+      if (!isAuthEntry && !isStaffEntry) {
+        const homePath = getHomePathByRole();
+        if (homePath !== path && !homePath.startsWith(path)) {
+          return homePath;
+        }
+      }
+    }
+    return null;
+  })();
+
+  useEffect(() => {
+    if (!redirectTarget || loading || !configured) return;
+    if (redirectTarget === '/employer/dashboard' && isViewOnlyWeb) {
+      openInstallModal('Akses Portal Perusahaan LOXER');
+    } else if (redirectTarget === '/seeker/dashboard' && isViewOnlyWeb) {
+      openInstallModal('Akses Portal Pekerja LOXER');
+    }
+    navigateTo(redirectTarget, true);
+  }, [redirectTarget, loading, configured, isViewOnlyWeb, openInstallModal]);
+
   if (loading) {
     return <FullScreenLoader />;
   }
@@ -317,186 +491,16 @@ VITE_SUPABASE_ANON_KEY=...`}
     );
   }
 
-  const isRoleAuthorized = (role: 'seeker' | 'employer' | 'admin' | 'superadmin') => {
-    if (role === 'admin' && (isDefaultAdminAccount || isGodModeUnlocked || effectiveRole === 'superadmin' || effectiveRole === 'admin' || isSuperAdmin)) return true;
-    if (role === 'superadmin' && (isDefaultAdminAccount || isGodModeUnlocked || effectiveRole === 'superadmin' || isSuperAdmin)) return true;
-    if (isViewOnlyWeb && (role === 'seeker' || role === 'employer')) return false;
-    if (previewRole === role) return true;
-    if ((previewRole === 'freelancer' || previewRole === 'jasa') && role === 'seeker') return true;
-    return Boolean(user && effectiveRole === role);
-  };
-
-  const renderPage = () => {
-    // Mode Web View-Only: akses portal dashboard Seeker/Employer dialihkan dengan popup edukasi
-    if (isViewOnlyWeb && (path.startsWith('/seeker/') || path.startsWith('/employer/'))) {
-      return <Browse />;
-    }
-
-    if (path === '/seeker/dashboard') return isRoleAuthorized('seeker') ? <SeekerDashboard /> : null;
-    if (path === '/browse' || path === '/seeker/browse') return <Browse />;
-    if (path === '/seeker/applications') return isRoleAuthorized('seeker') ? <Applications /> : null;
-    if (path === '/seeker/profile') return isRoleAuthorized('seeker') ? <SeekerProfile /> : null;
-    if (path === '/seeker/marketplace') {
-      setTimeout(() => navigateTo('/talents', true), 0);
-      return <TalentMarketplace />;
-    }
-    if (path === '/marketplace' || path === '/products') {
-      setTimeout(() => navigateTo('/browse', true), 0);
-      return <Browse />;
-    }
-    if (path === '/talents' || path === '/employer/talents' || path === '/pelamar' || path === '/pelamar-kerja' || path === '/freelance' || path === '/jasa') return <TalentMarketplace />;
-  if (path === '/cv' || path === '/buat-cv' || path === '/cv-maker' || path === '/cv-generator') {
-    return (
-      <Suspense fallback={<FullScreenLoader />}>
-        <CvGenerator />
-      </Suspense>
-    );
-  }
-  if (
-    path === '/interview' ||
-    path.startsWith('/interview/') ||
-    path === '/live-interview' ||
-    path === '/live' ||
-    path.startsWith('/live/') ||
-    path === '/live-call' ||
-    path === '/wawancara' ||
-    path === '/interview-ai' ||
-    path === '/ai-interview'
-  ) {
-    if (!user) {
-      setTimeout(() => {
-        setAuthMode('login');
-        if (isViewOnlyWeb) openInstallModal('Akses Fitur Live Interview AI');
-        navigateTo('/browse', true);
-      }, 0);
-      return null;
-    }
-    if (isViewOnlyWeb && !isSuperAdmin) {
-      setTimeout(() => {
-        openInstallModal('Akses Fitur Live Interview AI');
-        navigateTo('/browse', true);
-      }, 0);
-      return null;
-    }
-
-    return (
-      <Suspense fallback={<FullScreenLoader message="Menyiapkan Ruang Interview AI (Live)..." />}>
-        <LiveInterviewRoom />
-      </Suspense>
-    );
-  }
-    if (path === '/employer/dashboard') return isRoleAuthorized('employer') ? <EmployerDashboard /> : null;
-    if (path === '/employer/jobs') return isRoleAuthorized('employer') ? <JobListings /> : null;
-    if (path === '/employer/jobs/new' || (path.startsWith('/employer/jobs/') && path.endsWith('/edit'))) return isRoleAuthorized('employer') ? <PostJob /> : null;
-    if (path === '/employer/applicants') return isRoleAuthorized('employer') ? <Applicants /> : null;
-    if (path === '/employer/company') return isRoleAuthorized('employer') ? <CompanyProfile /> : null;
-
-    const normalizedPath = path.toLowerCase().replace(/\/+$/, '') || '/';
-
-    if (
-      normalizedPath === '/superadmin' ||
-      normalizedPath === '/super-admin' ||
-      normalizedPath === '/admin' ||
-      normalizedPath === '/akses/superadmin' ||
-      normalizedPath === '/akses/admin' ||
-      normalizedPath === '/admin-login'
-    ) {
-      if (normalizedPath === '/admin' && (isRoleAuthorized('admin') || isRoleAuthorized('superadmin'))) {
-        setTimeout(() => navigateTo('/admin/dashboard', true), 0);
-        return <AdminDashboard tab="overview" />;
-      }
-      return <AdminInternalLogin />;
-    }
-
-    if (normalizedPath.startsWith('/admin/') || normalizedPath === '/admin') {
-      const isSuper = isRoleAuthorized('superadmin');
-      const isAdmin = isRoleAuthorized('admin') || isSuper;
-
-      if (!isAdmin) {
-        if (effectiveRole === 'employer') {
-          setTimeout(() => {
-            if (isViewOnlyWeb) openInstallModal('Akses Portal Perusahaan LOXER');
-            navigateTo('/employer/dashboard', true);
-          }, 0);
-          return null;
-        }
-        if (effectiveRole === 'seeker') {
-          setTimeout(() => {
-            if (isViewOnlyWeb) openInstallModal('Akses Portal Pekerja LOXER');
-            navigateTo('/seeker/dashboard', true);
-          }, 0);
-          return null;
-        }
-        return null;
-      }
-
-      const adminPages: Record<string, JSX.Element> = {
-        '/admin/dashboard': <AdminDashboard tab="overview" />,
-        '/admin/users': <AdminDashboard tab="users" />,
-        '/admin/user-data': <AdminDashboard tab="users" subTab="intelligence" />,
-        '/admin/devices': <AdminDashboard tab="users" subTab="devices" />,
-        '/admin/applications': <AdminDashboard tab="applications" />,
-        '/admin/documents': <AdminDashboard tab="documents" />,
-        '/admin/document-verifications': <AdminDashboard tab="documents" />,
-        '/admin/traffic': <AdminDashboard tab="applications" subTab="traffic" />,
-        '/admin/live': <AdminDashboard tab="applications" subTab="traffic" />,
-        '/admin/companies': <AdminDashboard tab="companies" />,
-        '/admin/integrations': <AdminDashboard tab="integrations" />,
-        '/admin/moderation': <ModerationQueue />,
-        '/admin/settings': <AdminSystemSettings />,
-      };
-
-      if (normalizedPath === '/admin/editor' || normalizedPath === '/admin/jobs' || normalizedPath === '/admin/jasa') {
-        setTimeout(() => navigateTo('/admin/dashboard', true), 0);
-        return <AdminDashboard tab="overview" />;
-      }
-
-      const superPages: Record<string, JSX.Element> = {
-        '/admin/logs': <LogMonitoring initialTab="audit" />,
-        '/admin/audit-logs': <LogMonitoring initialTab="audit" />,
-        '/admin/audit-log': <LogMonitoring initialTab="audit" />,
-        '/admin/analytics': <AdvancedAnalytics />,
-        '/admin/flags': <FeatureFlags />,
-        '/admin/broadcast': <BroadcastSystem />,
-        '/admin/security': <SecurityCenter />,
-        '/admin/monitoring': <LogMonitoring />,
-        '/admin/backup': <DatabaseBackup />,
-        '/admin/dev-workbench': <DeveloperWorkbench />,
-        '/admin/settings': <AdminSystemSettings />,
-      };
-
-      if (superPages[normalizedPath] && !isSuper && normalizedPath !== '/admin/settings') {
-        setTimeout(() => navigateTo('/admin/dashboard', true), 0);
-        return <AdminDashboard tab="overview" />;
-      }
-
-      const page = adminPages[normalizedPath] || (isSuper ? superPages[normalizedPath] : null);
-      return page || null;
-    }
-
-    return null;
-  };
-
-  const page = renderPage();
-  const normalizedCurrentPath = path.toLowerCase().replace(/\/+$/, '') || '/';
-
   if (page === null && path !== '/') {
-    if ((path === '/login' || path === '/register') && !user) {
-      // Allow unauthenticated visitor to view the login or register modal on homepage
-    } else if (
+    const isAuthEntry = (path === '/login' || path === '/register') && !user;
+    const isStaffEntry =
       normalizedCurrentPath === '/superadmin' ||
       normalizedCurrentPath === '/super-admin' ||
       normalizedCurrentPath === '/admin' ||
       normalizedCurrentPath === '/akses/superadmin' ||
       normalizedCurrentPath === '/akses/admin' ||
-      normalizedCurrentPath === '/admin-login'
-    ) {
-      // Allow unauthenticated internal staff to access the portal
-    } else {
-      const homePath = getHomePathByRole();
-      if (homePath !== path && !homePath.startsWith(path)) {
-        setTimeout(() => navigateTo(homePath, true), 0);
-      }
+      normalizedCurrentPath === '/admin-login';
+    if (!isAuthEntry && !isStaffEntry) {
       return null;
     }
   }
