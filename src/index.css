@@ -75,7 +75,6 @@ body {
   font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
   -webkit-font-smoothing: antialiased;
   background: var(--glass-page, var(--app-bg));
-  background-attachment: fixed;
   background-size: 100% 100%;
   color: var(--app-text);
   transition: background-color 200ms ease, color 200ms ease;
