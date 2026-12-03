@@ -8,7 +8,10 @@ import {
   useEffect,
   useMemo,
   useRef,
-  useState } from 'react';
+  useState,
+  lazy,
+  Suspense,
+} from 'react';
 import {
   BadgeCheck,
   Building2,
@@ -25,8 +28,10 @@ import {
   PAGE_SIZE,
   type ToastType,
 } from '../adminHelpers';
-import { AdminJobAdsCatalogSection, SmartAddJobSection } from './AdminJobAdsShared';
 import { type CompanyWithStats, useJobAdsCatalog } from './useJobAdsCatalog';
+
+const AdminJobAdsCatalogSection = lazy(() => import('./AdminJobAdsCatalogSection'));
+const SmartAddJobSection = lazy(() => import('./SmartAddJobSection'));
 
 export default function AdminCompaniesTab({
   adminId,
@@ -498,33 +503,37 @@ export default function AdminCompaniesTab({
 
       {/* SUB-TAB 2: KATALOG IKLAN LOKER PERUSAHAAN */}
       {activeSubTab === 'ads' && (
-        <AdminJobAdsCatalogSection
-          adminId={adminId}
-          adminEmail={adminEmail}
-          isSuperAdmin={isSuperAdminUser}
-          onToast={onToast}
-          jobAds={jobAds}
-          setJobAds={setJobAds}
-          jobAdsLoading={jobAdsLoading}
-          onRefreshJobAds={fetchJobAds}
-          selectedCompanyId={selectedCompanyId}
-          onSelectCompanyId={setSelectedCompanyId}
-          registeredCompanies={rows}
-        />
+        <Suspense fallback={<SkeletonBlock className="h-80 w-full" />}>
+          <AdminJobAdsCatalogSection
+            adminId={adminId}
+            adminEmail={adminEmail}
+            isSuperAdmin={isSuperAdminUser}
+            onToast={onToast}
+            jobAds={jobAds}
+            setJobAds={setJobAds}
+            jobAdsLoading={jobAdsLoading}
+            onRefreshJobAds={fetchJobAds}
+            selectedCompanyId={selectedCompanyId}
+            onSelectCompanyId={setSelectedCompanyId}
+            registeredCompanies={rows}
+          />
+        </Suspense>
       )}
 
       {/* SUB-TAB 3: SMART ADD IKLAN (GEMINI 3.8 AI VISION & POST STRUCTURING) */}
       {activeSubTab === 'smart-add' && (
-        <SmartAddJobSection
-          adminId={adminId}
-          adminEmail={adminEmail}
-          onToast={onToast}
-          onJobCreated={() => {
-            fetchJobAds();
-            fetchCompanies();
-            handleSubTabChange('ads');
-          }}
-        />
+        <Suspense fallback={<SkeletonBlock className="h-80 w-full" />}>
+          <SmartAddJobSection
+            adminId={adminId}
+            adminEmail={adminEmail}
+            onToast={onToast}
+            onJobCreated={() => {
+              fetchJobAds();
+              fetchCompanies();
+              handleSubTabChange('ads');
+            }}
+          />
+        </Suspense>
       )}
     </section>
   );

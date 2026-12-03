@@ -202,3 +202,38 @@ export function useJobAdsCatalog(onToast: (type: ToastType, message: string) => 
   return { jobAds, setJobAds, jobAdsLoading, fetchJobAds };
 }
 
+export const JOB_TYPE_DISPLAY: Record<string, string> = {
+  'full-time': 'Full Time',
+  'part-time': 'Part Time',
+  contract: 'Kontrak',
+  freelance: 'Freelance',
+  internship: 'Magang',
+};
+
+export const SMART_JOB_CATEGORIES = [
+  'Teknologi & IT',
+  'Pemasaran & Digital',
+  'Keuangan & Akuntansi',
+  'Desain & Kreatif',
+  'Penjualan / Sales',
+  'Operasional & Logistik',
+  'SDM & HRD',
+  'Hukum & Legal',
+  'Layanan Pelanggan (CS)',
+  'Manajemen Produk',
+  'Teknik & Rekayasa',
+  'Analisis Data',
+  'F&B & Hospitality',
+  'Pendidikan & Pelatihan',
+  'Kesehatan & Medis',
+];
+
+export const SMART_JOB_TYPES: { value: JobType; label: string }[] = [
+  { value: 'full-time', label: 'Purna Waktu (Full Time)' },
+  { value: 'part-time', label: 'Paruh Waktu (Part Time)' },
+  { value: 'contract', label: 'Kontrak' },
+  { value: 'freelance', label: 'Lepas Waktu (Freelance)' },
+  { value: 'internship', label: 'Magang (Internship)' },
+];
+
+
