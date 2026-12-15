@@ -12,12 +12,14 @@ class LoxerScriptMessageHandler: NSObject, WKScriptMessageHandler {
     func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
         guard message.name == "loxerNative" else { return }
 
-        // Origin Security Validation
-        if let host = message.frameInfo.securityOrigin.host {
-            guard OriginSecurityManager.shared.isAllowed(host: host) else {
-                print("[LoxerScriptMessageHandler] Blocked message from untrusted host: \(host)")
-                return
-            }
+        // Origin Security Validation (enforce both scheme and host)
+        let origin = message.frameInfo.securityOrigin
+        let proto = origin.protocol.lowercased()
+        let host = origin.host.lowercased()
+        let isAllowedProto = proto == "https" || (proto == "http" && (host == "localhost" || host == "127.0.0.1"))
+        guard isAllowedProto, OriginSecurityManager.shared.isAllowed(host: host) else {
+            print("[LoxerScriptMessageHandler] Blocked message from untrusted origin: \(proto)://\(host)")
+            return
         }
 
         guard let body = message.body as? [String: Any],

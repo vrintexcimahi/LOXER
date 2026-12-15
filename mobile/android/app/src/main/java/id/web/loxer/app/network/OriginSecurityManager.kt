@@ -24,7 +24,13 @@ object OriginSecurityManager {
         } catch (e: Exception) {
             return false
         }
-        return isAllowedHost(uri.host)
+        val scheme = uri.scheme?.lowercase() ?: return false
+        val host = uri.host?.lowercase()?.trim() ?: return false
+        val isLocalDevHost = host == "localhost" || host == "127.0.0.1"
+        if (scheme != "https" && !(scheme == "http" && isLocalDevHost)) {
+            return false
+        }
+        return isAllowedHost(host)
     }
 
     fun isAllowedHost(host: String?): Boolean {

@@ -37,9 +37,9 @@ class LoxerWebViewClient(
     private fun handleUrl(url: String): Boolean {
         if (url.isBlank()) return false
 
-        // 1. External protocols
+        // 1. External protocols (explicitly block arbitrary intent: URIs)
         if (url.startsWith("tel:") || url.startsWith("mailto:") || url.startsWith("sms:") ||
-            url.startsWith("market:") || url.startsWith("intent:")) {
+            url.startsWith("market:")) {
             try {
                 val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url))
                 activity.startActivity(intent)
@@ -62,22 +62,22 @@ class LoxerWebViewClient(
             }
         }
 
-        // 3. Check Origin Whitelist for LOXER
-        val uri = try { Uri.parse(url) } catch (e: Exception) { null }
-        val host = uri?.host
-
-        if (OriginSecurityManager.isAllowedHost(host)) {
+        // 3. Check Origin + Scheme Whitelist for LOXER
+        if (OriginSecurityManager.isAllowedUrl(url)) {
             // Internal LOXER page stays inside WebView
             return false
         }
 
-        // 4. External third-party web domains open in Chrome Custom Tabs
-        try {
-            CustomTabHelper.openCustomTab(activity, url)
-            return true
-        } catch (e: Exception) {
-            return false
+        // 4. External third-party web domains open in Chrome Custom Tabs (never load untrusted origins in WebView)
+        val scheme = try { Uri.parse(url).scheme?.lowercase() } catch (e: Exception) { null }
+        if (scheme == "http" || scheme == "https") {
+            try {
+                CustomTabHelper.openCustomTab(activity, url)
+            } catch (e: Exception) {
+                Log.w(TAG, "Failed to open external URL in Custom Tab: $url")
+            }
         }
+        return true
     }
 
     override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {

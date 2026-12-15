@@ -17,6 +17,7 @@ import { useAuth } from '../../contexts/useAuth';
 import { unlockSuperAdminBypass } from '../../lib/appAccessService';
 import { isDefaultAdminEmail } from '../../lib/constants';
 import { navigateTo } from '../../lib/navigation';
+import { supabase } from '../../lib/supabase';
 
 export default function AdminInternalLogin() {
   const { user, userMeta, signIn } = useAuth();
@@ -106,6 +107,39 @@ export default function AdminInternalLogin() {
       const { error: signInErr } = await signIn(cleanInput, cleanPwd);
       if (signInErr) {
         throw new Error(signInErr.message || 'Kredensial tidak valid.');
+      }
+
+      // Verify signed-in Supabase user is an active internal admin before unlocking portal
+      let verifiedAdmin = false;
+      if (supabase) {
+        const { data: userData } = await supabase.auth.getUser();
+        const signedUser = userData?.user;
+        if (signedUser) {
+          const { data: meta } = await supabase
+            .from('users_meta')
+            .select('role, is_banned')
+            .eq('id', signedUser.id)
+            .maybeSingle();
+          const role = meta?.role || 'seeker';
+          const isBanned = Boolean(meta?.is_banned);
+          if (
+            !isBanned &&
+            (role === 'admin' ||
+              role === 'superadmin' ||
+              role === 'marketing' ||
+              role === 'customer_service' ||
+              isDefaultAdminEmail(signedUser.email))
+          ) {
+            verifiedAdmin = true;
+          } else {
+            await supabase.auth.signOut().catch(() => {});
+          }
+        }
+      }
+
+      if (!verifiedAdmin) {
+        setError('Akses ditolak: Portal ini hanya diperuntukkan bagi Super Admin dan tim internal LOXER.');
+        return;
       }
 
       unlockSuperAdminBypass();

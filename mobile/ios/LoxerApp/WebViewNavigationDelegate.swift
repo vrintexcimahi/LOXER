@@ -28,7 +28,7 @@ class WebViewNavigationDelegate: NSObject, WKNavigationDelegate {
         if scheme == "whatsapp" || url.host == "wa.me" || url.host == "api.whatsapp.com" {
             if UIApplication.shared.canOpenURL(url) {
                 UIApplication.shared.open(url)
-            } else if let webUrl = URL(string: "https://wa.me/(url.path)") {
+            } else if let webUrl = URL(string: "https://wa.me/\(url.path.trimmingCharacters(in: CharacterSet(charactersIn: "/")))") {
                 UIApplication.shared.open(webUrl)
             }
             decisionHandler(.cancel)
@@ -54,8 +54,11 @@ class WebViewNavigationDelegate: NSObject, WKNavigationDelegate {
         if OriginSecurityManager.shared.isAllowed(url: url) {
             decisionHandler(.allow)
         } else {
-            // External domain -> Open safely in SFSafariViewController
+            // External domain -> Open safely in SFSafariViewController (HTTP/HTTPS only to prevent crash)
             decisionHandler(.cancel)
+            guard scheme == "http" || scheme == "https" else {
+                return
+            }
             if let presenter = controller {
                 let safariVC = SFSafariViewController(url: url)
                 presenter.present(safariVC, animated: true)

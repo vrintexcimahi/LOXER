@@ -1354,6 +1354,83 @@ async function runTests() {
     console.log('OK: BUG-029..BUG-035 regression checks passed');
   }
 
+  // BUG-036..BUG-039: Stage 3 Admin Login Fallback & Mobile WebView Security Regressions
+  {
+    const adminLoginSrc = fs.readFileSync(path.join(CWD, 'src', 'pages', 'admin', 'AdminInternalLogin.tsx'), 'utf8');
+    assert.ok(
+      adminLoginSrc.includes('verifiedAdmin') && adminLoginSrc.includes("from('users_meta')"),
+      'BUG-036: AdminInternalLogin Supabase fallback must verify admin role and ban status before unlocking portal'
+    );
+
+    const androidOriginSrc = fs.readFileSync(
+      path.join(CWD, 'mobile', 'android', 'app', 'src', 'main', 'java', 'id', 'web', 'loxer', 'app', 'network', 'OriginSecurityManager.kt'),
+      'utf8'
+    );
+    assert.ok(
+      androidOriginSrc.includes('scheme != "https"'),
+      'BUG-037a: Android OriginSecurityManager.isAllowedUrl must enforce HTTPS scheme'
+    );
+
+    const androidBridgeSrc = fs.readFileSync(
+      path.join(CWD, 'mobile', 'android', 'app', 'src', 'main', 'java', 'id', 'web', 'loxer', 'app', 'bridge', 'LoxerNativeBridge.kt'),
+      'utf8'
+    );
+    assert.ok(
+      androidBridgeSrc.includes('JSONObject.quote(response.callbackId)') &&
+        androidBridgeSrc.includes('JSONObject.quote(eventName)'),
+      'BUG-037b: Android LoxerNativeBridge must quote callbackId and eventName before evaluateJavascript'
+    );
+
+    const androidWebViewSrc = fs.readFileSync(
+      path.join(CWD, 'mobile', 'android', 'app', 'src', 'main', 'java', 'id', 'web', 'loxer', 'app', 'webview', 'LoxerWebViewClient.kt'),
+      'utf8'
+    );
+    assert.ok(
+      androidWebViewSrc.includes('OriginSecurityManager.isAllowedUrl(url)') &&
+        !androidWebViewSrc.includes('url.startsWith("intent:")'),
+      'BUG-038a: Android LoxerWebViewClient must validate full URL origin and block raw intent: URIs'
+    );
+
+    const androidDlSrc = fs.readFileSync(
+      path.join(CWD, 'mobile', 'android', 'app', 'src', 'main', 'java', 'id', 'web', 'loxer', 'app', 'download', 'NativeDownloadManager.kt'),
+      'utf8'
+    );
+    assert.ok(
+      androidDlSrc.includes('safeFileName') && androidDlSrc.includes('OriginSecurityManager.isAllowedUrl(url)'),
+      'BUG-038b: Android NativeDownloadManager must sanitize fileName and scope cookies to allowed origins'
+    );
+
+    const androidManifestSrc = fs.readFileSync(
+      path.join(CWD, 'mobile', 'android', 'app', 'src', 'main', 'AndroidManifest.xml'),
+      'utf8'
+    );
+    assert.ok(
+      androidManifestSrc.includes('android:allowBackup="false"'),
+      'BUG-038c: AndroidManifest.xml must set android:allowBackup="false"'
+    );
+
+    const iosNavSrc = fs.readFileSync(
+      path.join(CWD, 'mobile', 'ios', 'LoxerApp', 'WebViewNavigationDelegate.swift'),
+      'utf8'
+    );
+    assert.ok(
+      !iosNavSrc.includes('"https://wa.me/(url.path)"') &&
+        iosNavSrc.includes('guard scheme == "http" || scheme == "https"'),
+      'BUG-039a: iOS WebViewNavigationDelegate must fix WhatsApp URL interpolation and guard SFSafariViewController scheme'
+    );
+
+    const iosBridgeSrc = fs.readFileSync(
+      path.join(CWD, 'mobile', 'ios', 'LoxerApp', 'LoxerScriptMessageHandler.swift'),
+      'utf8'
+    );
+    assert.ok(
+      iosBridgeSrc.includes('origin.protocol.lowercased()'),
+      'BUG-039b: iOS LoxerScriptMessageHandler must enforce securityOrigin.protocol'
+    );
+
+    console.log('OK: BUG-036..BUG-039 regression checks passed');
+  }
+
   closeLocalDb();
   console.log('All security regression checks passed.');
 }

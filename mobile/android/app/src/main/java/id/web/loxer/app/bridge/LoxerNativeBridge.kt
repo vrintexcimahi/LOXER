@@ -71,21 +71,22 @@ class LoxerNativeBridge(
 
     fun emitEvent(eventName: String, eventData: JSONObject) {
         mainHandler.post {
-            val script = "if(window.LoxerNative && typeof window.LoxerNative._emitNativeEvent === 'function') { window.LoxerNative._emitNativeEvent('$eventName', ${eventData}); }"
+            val safeEventName = JSONObject.quote(eventName)
+            val script = "if(window.LoxerNative && typeof window.LoxerNative._emitNativeEvent === 'function') { window.LoxerNative._emitNativeEvent($safeEventName, ${eventData}); }"
             webView.evaluateJavascript(script, null)
         }
     }
 
     private fun sendToWeb(response: BridgeResponse) {
         mainHandler.post {
-            val callbackId = response.callbackId
+            val safeCallbackId = JSONObject.quote(response.callbackId)
             val isSuccess = response.success
             val dataStr = response.data?.let {
                 if (it is JSONObject) it.toString() else JSONObject.quote(it.toString())
             } ?: "null"
             val errorStr = response.error?.let { JSONObject.quote(it) } ?: "null"
 
-            val script = "if(window.LoxerNative && typeof window.LoxerNative._handleNativeCallback === 'function') { window.LoxerNative._handleNativeCallback('$callbackId', $isSuccess, $dataStr, $errorStr); }"
+            val script = "if(window.LoxerNative && typeof window.LoxerNative._handleNativeCallback === 'function') { window.LoxerNative._handleNativeCallback($safeCallbackId, $isSuccess, $dataStr, $errorStr); }"
             webView.evaluateJavascript(script, null)
         }
     }
