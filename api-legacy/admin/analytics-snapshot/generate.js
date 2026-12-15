@@ -13,11 +13,12 @@ async function verifyAdmin(adminClient, token) {
 
   const { data: callerMeta, error: callerMetaError } = await adminClient
     .from('users_meta')
-    .select('role')
+    .select('role, is_banned')
     .eq('id', userData.user.id)
     .maybeSingle();
 
   if (callerMetaError) return { error: { status: 500, message: callerMetaError.message } };
+  if (callerMeta?.is_banned) return { error: { status: 403, message: 'Forbidden' } };
   if (callerMeta?.role !== 'admin' && callerMeta?.role !== 'superadmin') {
     return { error: { status: 403, message: 'Forbidden' } };
   }

@@ -13,11 +13,12 @@ async function verifyAdmin(adminClient, token) {
 
   const { data: callerMeta, error: callerMetaError } = await adminClient
     .from('users_meta')
-    .select('role, email')
+    .select('role, email, is_banned')
     .eq('id', userData.user.id)
     .maybeSingle();
 
   if (callerMetaError) return { error: { status: 500, message: callerMetaError.message } };
+  if (callerMeta?.is_banned) return { error: { status: 403, message: 'Forbidden' } };
   if (callerMeta?.role !== 'admin' && callerMeta?.role !== 'superadmin') {
     return { error: { status: 403, message: 'Forbidden' } };
   }
@@ -50,7 +51,8 @@ export default async function handler(req, res) {
   }
 
   try {
-    const retentionDays = Math.max(1, parseInt(req.body?.retention_days || '30', 10));
+    const parsedRetention = parseInt(String(req.body?.retention_days ?? '30'), 10);
+    const retentionDays = Number.isFinite(parsedRetention) ? Math.max(1, Math.min(3650, parsedRetention)) : 30;
     const purgeOnly = req.body?.purge_only === true;
 
     const cutoffDate = new Date();

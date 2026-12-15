@@ -50,6 +50,15 @@ export default async function handler(req, res) {
       if (bearerToken) {
         const { data: authData, error: authError } = await supabase.auth.getUser(bearerToken);
         if (!authError && authData?.user?.id) {
+          const { data: userMeta } = await supabase
+            .from('users_meta')
+            .select('is_banned')
+            .eq('id', authData.user.id)
+            .maybeSingle();
+          if (userMeta?.is_banned) {
+            res.status(403).json({ error: { message: 'Akun telah dinonaktifkan.' } });
+            return;
+          }
           verifiedUserId = authData.user.id;
         }
       }
@@ -59,12 +68,17 @@ export default async function handler(req, res) {
 
       const { data: existing } = await supabase
         .from('user_devices')
-        .select('id, user_id')
+        .select('id, user_id, is_revoked')
         .eq('device_id', deviceId)
         .maybeSingle();
 
       if (existing && existing.user_id && existing.user_id !== verifiedUserId) {
         res.status(403).json({ error: { message: 'Akses ditolak: Perangkat dimiliki pengguna lain.' } });
+        return;
+      }
+
+      if (existing?.is_revoked) {
+        res.status(403).json({ error: { message: 'Perangkat ini telah dicabut aksesnya oleh admin.' } });
         return;
       }
 

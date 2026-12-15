@@ -18,12 +18,16 @@ async function verifyAdmin(adminClient, token) {
   const callerId = userData.user.id;
   const { data: callerMeta, error: callerMetaError } = await adminClient
     .from('users_meta')
-    .select('role')
+    .select('role, is_banned')
     .eq('id', callerId)
     .maybeSingle();
 
   if (callerMetaError) {
     return { error: { status: 500, message: callerMetaError.message } };
+  }
+
+  if (callerMeta?.is_banned) {
+    return { error: { status: 403, message: 'Forbidden' } };
   }
 
   if (callerMeta?.role !== 'admin' && callerMeta?.role !== 'superadmin') {
@@ -60,8 +64,10 @@ export default async function handler(req, res) {
   try {
     const role = req.query?.role || 'all';
     const sort = req.query?.sort || 'newest';
-    const page = Number(req.query?.page || '1') || 1;
-    const pageSize = Number(req.query?.page_size || '20') || 20;
+    const parsedPage = parseInt(String(req.query?.page || '1'), 10);
+    const parsedPageSize = parseInt(String(req.query?.page_size || '20'), 10);
+    const page = Number.isFinite(parsedPage) ? Math.max(1, parsedPage) : 1;
+    const pageSize = Number.isFinite(parsedPageSize) ? Math.max(1, Math.min(200, parsedPageSize)) : 20;
     const from = (page - 1) * pageSize;
     const to = from + pageSize - 1;
     const baseSelectWithBan = 'id, email, role, created_at, is_banned';

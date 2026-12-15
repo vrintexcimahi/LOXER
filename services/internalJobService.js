@@ -61,8 +61,9 @@ export function searchInternalJobs(params = {}) {
     const countRow = queryOne(countSql, sqlParams);
     const totalHits = countRow ? countRow.total : 0;
 
-    const pageSize = limit ? Math.max(1, Number(limit)) : 10;
-    const offset = Math.max(0, (page - 1) * pageSize);
+    const pageSize = limit ? Math.max(1, Math.min(200, Number(limit) || 10)) : 10;
+    const safePage = Math.max(1, Number(page) || 1);
+    const offset = Math.max(0, (safePage - 1) * pageSize);
 
     const querySql = `
       SELECT 

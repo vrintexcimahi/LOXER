@@ -38,12 +38,17 @@ export default async function handler(req, res) {
 
   const { data: callerMeta, error: callerMetaError } = await adminClient
     .from('users_meta')
-    .select('role')
+    .select('role, is_banned')
     .eq('id', caller.id)
     .maybeSingle();
 
   if (callerMetaError) {
     res.status(500).json({ message: callerMetaError.message });
+    return;
+  }
+
+  if (callerMeta?.is_banned) {
+    res.status(403).json({ message: 'Forbidden' });
     return;
   }
 

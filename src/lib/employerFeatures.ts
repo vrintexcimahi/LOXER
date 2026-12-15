@@ -77,6 +77,15 @@ _Dikelola melalui LOXER Recruitment Platform_`;
   return `${baseUrl}?text=${encodeURIComponent(message)}`;
 }
 
+function escapeHtml(value?: string | number | null): string {
+  return String(value ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
 export function generateInterviewLetterHtml(data: InterviewLetterData): string {
   const { fullDate, time } = formatFormalDate(data.scheduledAt);
   const todayFormatted = new Date().toLocaleDateString('id-ID', {
@@ -86,11 +95,22 @@ export function generateInterviewLetterHtml(data: InterviewLetterData): string {
   });
   const refNumber = data.letterNumber || `LOXER/INV/${new Date().getFullYear()}/${String(new Date().getMonth() + 1).padStart(2, '0')}/${Math.random().toString(36).substring(2, 7).toUpperCase()}`;
 
+  const safeCompanyName = escapeHtml(data.companyName);
+  const safeCompanyCity = escapeHtml(data.companyCity);
+  const safeApplicantName = escapeHtml(data.applicantName);
+  const safeJobTitle = escapeHtml(data.jobTitle);
+  const safeLocationOrLink = escapeHtml(data.locationOrLink || 'Kantor Perusahaan');
+  const safeNotes = data.notes ? escapeHtml(data.notes) : '';
+  const safeRefNumber = escapeHtml(refNumber);
+  const safeFullDate = escapeHtml(fullDate);
+  const safeTime = escapeHtml(time || 'Sesuai kesepakatan');
+  const safeToday = escapeHtml(todayFormatted);
+
   return `<!DOCTYPE html>
 <html lang="id">
 <head>
   <meta charset="UTF-8" />
-  <title>Surat Panggilan Wawancara - ${data.applicantName}</title>
+  <title>Surat Panggilan Wawancara - ${safeApplicantName}</title>
   <style>
     @page {
       size: A4 portrait;
@@ -264,57 +284,57 @@ export function generateInterviewLetterHtml(data: InterviewLetterData): string {
   <div class="letter-container">
     <div class="header">
       <div>
-        <div class="company-title">${data.companyName}</div>
-        <div class="company-sub">${data.companyCity ? `Divisi Rekrutmen & Pengembangan SDM · ${data.companyCity}` : 'Divisi Rekrutmen & Pengembangan SDM'}</div>
+        <div class="company-title">${safeCompanyName}</div>
+        <div class="company-sub">${safeCompanyCity ? `Divisi Rekrutmen & Pengembangan SDM · ${safeCompanyCity}` : 'Divisi Rekrutmen & Pengembangan SDM'}</div>
       </div>
       <div class="platform-badge">LOXER Official Invitation</div>
     </div>
 
     <div class="meta-row">
       <div>
-        <div><strong>Nomor:</strong> ${refNumber}</div>
+        <div><strong>Nomor:</strong> ${safeRefNumber}</div>
         <div><strong>Lampiran:</strong> -</div>
       </div>
       <div style="text-align: right;">
-        <div>${data.companyCity || 'Indonesia'}, ${todayFormatted}</div>
+        <div>${safeCompanyCity || 'Indonesia'}, ${safeToday}</div>
       </div>
     </div>
 
     <div class="recipient">
       <div>Kepada Yth.</div>
-      <strong>${data.applicantName}</strong>
+      <strong>${safeApplicantName}</strong>
       <div>Kandidat Calon Karyawan</div>
       <div>di Tempat</div>
     </div>
 
-    <div class="subject">Perihal: Undangan Wawancara Kerja (Interview) - ${data.jobTitle}</div>
+    <div class="subject">Perihal: Undangan Wawancara Kerja (Interview) - ${safeJobTitle}</div>
 
     <p class="body-paragraph">
       Dengan hormat,<br />
-      Sehubungan dengan lamaran pekerjaan yang telah Anda ajukan melalui platform LOXER untuk posisi <strong>${data.jobTitle}</strong>, setelah melalui tahapan seleksi berkas awal, dengan ini kami mengundang Anda untuk mengikuti sesi Wawancara Kerja (Interview) yang akan dilaksanakan pada:
+      Sehubungan dengan lamaran pekerjaan yang telah Anda ajukan melalui platform LOXER untuk posisi <strong>${safeJobTitle}</strong>, setelah melalui tahapan seleksi berkas awal, dengan ini kami mengundang Anda untuk mengikuti sesi Wawancara Kerja (Interview) yang akan dilaksanakan pada:
     </p>
 
     <table class="details-table">
       <tr>
         <td>Hari / Tanggal</td>
-        <td><strong>${fullDate}</strong></td>
+        <td><strong>${safeFullDate}</strong></td>
       </tr>
       <tr>
         <td>Pukul</td>
-        <td><strong>${time || 'Sesuai kesepakatan'}</strong></td>
+        <td><strong>${safeTime}</strong></td>
       </tr>
       <tr>
         <td>Posisi Lowongan</td>
-        <td>${data.jobTitle}</td>
+        <td>${safeJobTitle}</td>
       </tr>
       <tr>
         <td>Lokasi / Platform</td>
-        <td><strong>${data.locationOrLink || 'Kantor Perusahaan'}</strong></td>
+        <td><strong>${safeLocationOrLink}</strong></td>
       </tr>
-      ${data.notes ? `
+      ${safeNotes ? `
       <tr>
         <td>Catatan Khusus</td>
-        <td>${data.notes}</td>
+        <td>${safeNotes}</td>
       </tr>` : ''}
     </table>
 
@@ -328,7 +348,7 @@ export function generateInterviewLetterHtml(data: InterviewLetterData): string {
     <div class="signatures">
       <div class="sig-box">
         <div>Hormat kami,</div>
-        <div style="font-weight: 600; color: #0284c7; margin-bottom: 4px;">${data.companyName}</div>
+        <div style="font-weight: 600; color: #0284c7; margin-bottom: 4px;">${safeCompanyName}</div>
         <div class="sig-space"></div>
         <div class="sig-name">Tim Rekrutmen & HRD</div>
         <div class="sig-role">Human Resources Department</div>
@@ -337,7 +357,7 @@ export function generateInterviewLetterHtml(data: InterviewLetterData): string {
 
     <div class="footer-note">
       Dokumen ini diterbitkan secara resmi melalui Platform LOXER Rekrutmen Indonesia.<br />
-      ID Referensi: ${refNumber} · Tanggal Cetak: ${todayFormatted}
+      ID Referensi: ${safeRefNumber} · Tanggal Cetak: ${safeToday}
     </div>
   </div>
   <script>
@@ -368,8 +388,12 @@ export function openPrintInterviewLetter(data: InterviewLetterData): void {
 export function exportToCsv(filename: string, headers: string[], rows: (string | number | boolean | null | undefined)[][]): void {
   const sanitizeCell = (val: string | number | boolean | null | undefined): string => {
     if (val === null || val === undefined) return '""';
-    const str = String(val).replace(/"/g, '""');
-    return `"${str}"`;
+    let str = String(val);
+    // Neutralize CSV formula injection (Excel / LibreOffice Calc)
+    if (/^[=+\-@\t\r]/.test(str)) {
+      str = `'${str}`;
+    }
+    return `"${str.replace(/"/g, '""')}"`;
   };
 
   const headerLine = headers.map(sanitizeCell).join(',');

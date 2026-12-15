@@ -8,11 +8,8 @@ export function getBearerToken(req) {
 }
 
 export function isLocalAdminBypassEnabled(env = process.env) {
-  const explicit = env.ALLOW_LOCAL_ADMIN_BYPASS;
-  if (explicit === 'false') return false;
-  if (explicit === 'true') return true;
   if (env.NODE_ENV === 'production') return false;
-  return !env.NODE_ENV;
+  return env.ALLOW_LOCAL_ADMIN_BYPASS === 'true';
 }
 
 export function isLocalBypassToken(token) {
@@ -54,14 +51,33 @@ export async function verifySupabaseAdmin(req, env = process.env) {
     return { error: { status: 401, message: 'Unauthorized: Token tidak valid.' } };
   }
 
-  const { data: callerMeta, error: callerMetaError } = await adminClient
+  let { data: callerMeta, error: callerMetaError } = await adminClient
     .from('users_meta')
-    .select('role, email')
+    .select('role, email, is_banned')
     .eq('id', userData.user.id)
     .maybeSingle();
 
+  if (callerMetaError && /is_banned/i.test(callerMetaError.message || '')) {
+    const fallback = await adminClient
+      .from('users_meta')
+      .select('role, email')
+      .eq('id', userData.user.id)
+      .maybeSingle();
+    callerMeta = fallback.data;
+    callerMetaError = fallback.error;
+  }
+
   if (callerMetaError) {
     return { error: { status: 500, message: callerMetaError.message } };
+  }
+
+  if (callerMeta?.is_banned) {
+    return {
+      error: {
+        status: 403,
+        message: 'Forbidden: Akun admin telah dinonaktifkan.',
+      },
+    };
   }
 
   if (callerMeta?.role !== 'admin' && callerMeta?.role !== 'superadmin') {

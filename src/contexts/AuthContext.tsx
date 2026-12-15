@@ -160,7 +160,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     const isDefaultAdmin = isDefaultAdminEmail(authUser.email);
     let nextMeta = data as UserMeta | null;
 
-    if (isDefaultAdmin && (!nextMeta || nextMeta.role !== 'admin')) {
+    if (isDefaultAdmin && !nextMeta?.is_banned && (!nextMeta || (nextMeta.role !== 'admin' && nextMeta.role !== 'superadmin'))) {
       const payload = {
         id: authUser.id,
         email: authUser.email || DEFAULT_ADMIN_EMAIL,

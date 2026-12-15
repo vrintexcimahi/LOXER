@@ -170,6 +170,10 @@ export default async function handler(req, res) {
       }
     }
 
+    const talentPostId = existingPost
+      ? existingPost.id
+      : `tal_cv_${Date.now()}_${Math.floor(Math.random() * 1000)}`;
+
     const isMissingPhoto = !photo_url || 
       String(photo_url).trim() === '' || 
       String(photo_url).includes('pixar_') || 
@@ -234,7 +238,11 @@ export default async function handler(req, res) {
         is_current: false,
         created_at: now,
       }));
-      await adminClient.from('seeker_educations').insert(eduRows).catch(() => {});
+      try {
+        await adminClient.from('seeker_educations').insert(eduRows);
+      } catch {
+        // non-blocking
+      }
     }
 
     // 4. Save experiences if provided
@@ -248,7 +256,11 @@ export default async function handler(req, res) {
         is_current: false,
         created_at: now,
       }));
-      await adminClient.from('seeker_experiences').insert(expRows).catch(() => {});
+      try {
+        await adminClient.from('seeker_experiences').insert(expRows);
+      } catch {
+        // non-blocking
+      }
     }
 
     res.status(200).json({

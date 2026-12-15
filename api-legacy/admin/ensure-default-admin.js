@@ -54,6 +54,17 @@ export default async function handler(req, res) {
     return;
   }
 
+  const { data: existingMeta } = await adminClient
+    .from('users_meta')
+    .select('id, is_banned')
+    .eq('id', signedInUser.id)
+    .maybeSingle();
+
+  if (existingMeta?.is_banned) {
+    res.status(403).json({ message: 'Forbidden: Akun dinonaktifkan.' });
+    return;
+  }
+
   const payload = {
     id: signedInUser.id,
     email: signedInUser.email || defaultAdminEmail,

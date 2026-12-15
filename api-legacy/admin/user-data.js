@@ -13,11 +13,12 @@ async function verifyAdmin(adminClient, token) {
 
   const { data: callerMeta, error: callerMetaError } = await adminClient
     .from('users_meta')
-    .select('role')
+    .select('role, is_banned')
     .eq('id', userData.user.id)
     .maybeSingle();
 
   if (callerMetaError) return { error: { status: 500, message: callerMetaError.message } };
+  if (callerMeta?.is_banned) return { error: { status: 403, message: 'Forbidden' } };
   if (callerMeta?.role !== 'admin' && callerMeta?.role !== 'superadmin') return { error: { status: 403, message: 'Forbidden' } };
 
   return { ok: true };
@@ -76,6 +77,7 @@ export default async function handler(req, res) {
     if (role !== 'all') query = query.eq('role', role);
     if (status === 'active') query = query.eq('is_banned', false);
     if (status === 'banned') query = query.eq('is_banned', true);
+    if (search) query = query.ilike('email', `%${search.replace(/[%_]/g, '')}%`);
 
     if (sort === 'created_at') query = query.order('created_at', { ascending: sortOrder });
     else if (sort === 'email') query = query.order('email', { ascending: sortOrder });
@@ -110,8 +112,8 @@ export default async function handler(req, res) {
       return {
         index: from + i + 1,
         id: u.id,
-        email: u.email,
-        name: seekerMap.get(u.id) || companyMap.get(u.id) || u.email.split('@')[0],
+        email: u.email || '',
+        name: seekerMap.get(u.id) || companyMap.get(u.id) || (u.email ? String(u.email).split('@')[0] : 'Pengguna'),
         role: u.role,
         isBanned: Boolean(u.is_banned),
         isOnline,

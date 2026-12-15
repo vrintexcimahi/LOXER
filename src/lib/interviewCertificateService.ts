@@ -21,27 +21,62 @@ export interface InterviewCertificateData {
   completedAt?: string;
 }
 
+function escapeHtml(value?: string | number | null): string {
+  return String(value ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function clampScore(value: number): number {
+  const num = Number(value);
+  if (!Number.isFinite(num)) return 0;
+  return Math.max(0, Math.min(100, Math.round(num)));
+}
+
 export function generateCertificateHtml(data: InterviewCertificateData): string {
   const completedDate = data.completedAt ? new Date(data.completedAt) : new Date();
-  const dateFormatted = completedDate.toLocaleDateString('id-ID', {
+  const safeCompletedDate = isNaN(completedDate.getTime()) ? new Date() : completedDate;
+  const dateFormatted = safeCompletedDate.toLocaleDateString('id-ID', {
     day: 'numeric',
     month: 'long',
     year: 'numeric',
   });
 
-  const certNumber = `LOX-CERT-${completedDate.getFullYear()}${String(completedDate.getMonth() + 1).padStart(2, '0')}-${data.sessionCode.replace(/^LOX-IV-/, '')}`;
-  const isHighRecommendation = data.overallScore >= 80;
-  const grade = data.overallScore >= 85 ? 'A (Unggul)' : data.overallScore >= 75 ? 'B (Kompeten)' : 'C (Cukup)';
+  const overallScore = clampScore(data.overallScore);
+  const technicalScore = clampScore(data.technicalScore);
+  const communicationScore = clampScore(data.communicationScore);
+  const problemSolvingScore = clampScore(data.problemSolvingScore);
+  const culturalFitScore = clampScore(data.culturalFitScore);
+
+  const rawSessionCode = String(data.sessionCode || '');
+  const certNumber = escapeHtml(
+    `LOX-CERT-${safeCompletedDate.getFullYear()}${String(safeCompletedDate.getMonth() + 1).padStart(2, '0')}-${rawSessionCode.replace(/^LOX-IV-/, '')}`
+  );
+  const isHighRecommendation = overallScore >= 80;
+  const grade = overallScore >= 85 ? 'A (Unggul)' : overallScore >= 75 ? 'B (Kompeten)' : 'C (Cukup)';
+
+  const safeCandidateName = escapeHtml(data.candidateName);
+  const safeRoleTitle = escapeHtml(data.roleTitle);
+  const safeCompanyName = escapeHtml(data.companyName);
+  const safeSessionCode = escapeHtml(rawSessionCode);
+  const safeRecommendation = escapeHtml(data.recommendation);
+  const safeSummaryFeedback = escapeHtml(
+    data.summaryFeedback || 'Kandidat menunjukkan komitmen dan penguasaan peran yang baik.'
+  );
+  const safeDateFormatted = escapeHtml(dateFormatted);
 
   const strengthsList = (data.strengths && data.strengths.length > 0)
-    ? data.strengths.map((s) => `<li>${s}</li>`).join('')
+    ? data.strengths.map((s) => `<li>${escapeHtml(s)}</li>`).join('')
     : '<li>Menunjukkan pemahaman dasar dan kesiapan kerja yang baik</li>';
 
   return `<!DOCTYPE html>
 <html lang="id">
 <head>
   <meta charset="UTF-8">
-  <title>Sertifikat Kesiapan Kerja - ${data.candidateName}</title>
+  <title>Sertifikat Kesiapan Kerja - ${safeCandidateName}</title>
   <style>
     @page {
       size: A4 portrait;
@@ -117,7 +152,7 @@ export function generateCertificateHtml(data: InterviewCertificateData): string 
     }
     .brand-col h1 {
       font-size: 26px;
-      font-black;
+      font-weight: 900;
       color: #0f172a;
       letter-spacing: -0.5px;
     }
@@ -203,7 +238,6 @@ export function generateCertificateHtml(data: InterviewCertificateData): string 
       padding: 18px 14px;
       text-align: center;
       display: flex;
-      flex-col;
       flex-direction: column;
       justify-content: center;
       border: 1px solid #334155;
@@ -368,49 +402,49 @@ export function generateCertificateHtml(data: InterviewCertificateData): string 
 
     <div class="recipient-section">
       <div class="recipient-lead">Diberikan secara resmi kepada:</div>
-      <div class="candidate-name">${data.candidateName}</div>
-      <div class="position-track">Posisi: ${data.roleTitle}</div>
-      <div class="company-track">Penyelenggara / Jalur Uji: ${data.companyName}</div>
+      <div class="candidate-name">${safeCandidateName}</div>
+      <div class="position-track">Posisi: ${safeRoleTitle}</div>
+      <div class="company-track">Penyelenggara / Jalur Uji: ${safeCompanyName}</div>
     </div>
 
     <div class="score-summary-grid">
       <div class="overall-card">
         <div class="label">Skor Akhir</div>
-        <div class="score">${data.overallScore}</div>
+        <div class="score">${overallScore}</div>
         <div class="grade">${grade}</div>
-        <div style="font-size: 9px; color: #94a3b8; margin-top: 4px;">Rekomendasi: ${data.recommendation}</div>
+        <div style="font-size: 9px; color: #94a3b8; margin-top: 4px;">Rekomendasi: ${safeRecommendation}</div>
       </div>
 
       <div class="pillars-grid">
         <div class="pillar-item">
           <div class="pillar-label">1. Penguasaan Teknis</div>
           <div class="pillar-bar-wrapper">
-            <div class="pillar-bar-bg"><div class="pillar-bar-fill" style="width: ${data.technicalScore}%"></div></div>
-            <div class="pillar-value">${data.technicalScore}%</div>
+            <div class="pillar-bar-bg"><div class="pillar-bar-fill" style="width: ${technicalScore}%"></div></div>
+            <div class="pillar-value">${technicalScore}%</div>
           </div>
         </div>
 
         <div class="pillar-item">
           <div class="pillar-label">2. Komunikasi & Respon</div>
           <div class="pillar-bar-wrapper">
-            <div class="pillar-bar-bg"><div class="pillar-bar-fill" style="width: ${data.communicationScore}%"></div></div>
-            <div class="pillar-value">${data.communicationScore}%</div>
+            <div class="pillar-bar-bg"><div class="pillar-bar-fill" style="width: ${communicationScore}%"></div></div>
+            <div class="pillar-value">${communicationScore}%</div>
           </div>
         </div>
 
         <div class="pillar-item">
           <div class="pillar-label">3. Problem Solving</div>
           <div class="pillar-bar-wrapper">
-            <div class="pillar-bar-bg"><div class="pillar-bar-fill" style="width: ${data.problemSolvingScore}%"></div></div>
-            <div class="pillar-value">${data.problemSolvingScore}%</div>
+            <div class="pillar-bar-bg"><div class="pillar-bar-fill" style="width: ${problemSolvingScore}%"></div></div>
+            <div class="pillar-value">${problemSolvingScore}%</div>
           </div>
         </div>
 
         <div class="pillar-item">
           <div class="pillar-label">4. Cultural & Team Fit</div>
           <div class="pillar-bar-wrapper">
-            <div class="pillar-bar-bg"><div class="pillar-bar-fill" style="width: ${data.culturalFitScore}%"></div></div>
-            <div class="pillar-value">${data.culturalFitScore}%</div>
+            <div class="pillar-bar-bg"><div class="pillar-bar-fill" style="width: ${culturalFitScore}%"></div></div>
+            <div class="pillar-value">${culturalFitScore}%</div>
           </div>
         </div>
       </div>
@@ -418,7 +452,7 @@ export function generateCertificateHtml(data: InterviewCertificateData): string 
 
     <div class="feedback-box">
       <div class="feedback-title">Catatan Asesor Dewan Wawancara AI:</div>
-      <div class="feedback-text">${data.summaryFeedback || 'Kandidat menunjukkan komitmen dan penguasaan peran yang baik.'}</div>
+      <div class="feedback-text">${safeSummaryFeedback}</div>
 
       <div class="strengths-box">
         <div style="font-size: 10px; font-weight: 700; color: #0f172a; margin: 6px 0 2px 0;">Kelebihan Teridentifikasi:</div>
@@ -429,8 +463,8 @@ export function generateCertificateHtml(data: InterviewCertificateData): string 
     <div class="cert-footer">
       <div class="verify-col">
         <div><strong>Nomor Dokumen:</strong> ${certNumber}</div>
-        <div><strong>ID Sesi Pengujian:</strong> ${data.sessionCode}</div>
-        <div><strong>Tanggal Terbit:</strong> ${dateFormatted}</div>
+        <div><strong>ID Sesi Pengujian:</strong> ${safeSessionCode}</div>
+        <div><strong>Tanggal Terbit:</strong> ${safeDateFormatted}</div>
         <div>Verifikasi digital: loxer.web.id/interview • Valid untuk lampiran berkas lamaran kerja.</div>
       </div>
 

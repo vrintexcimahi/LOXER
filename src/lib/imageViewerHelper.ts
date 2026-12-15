@@ -36,6 +36,19 @@ export function isImageSource(url?: string | null): boolean {
   return /\.(jpg|jpeg|png|webp|gif|svg|bmp|avif)($|\?)/i.test(trimmed);
 }
 
+function isSafeNavigationUrl(url: string): boolean {
+  if (!url) return false;
+  const trimmed = url.trim();
+  if (trimmed.startsWith('/') && !trimmed.startsWith('//')) return true;
+  if (trimmed.startsWith('blob:')) return true;
+  try {
+    const parsed = new URL(trimmed);
+    return parsed.protocol === 'http:' || parsed.protocol === 'https:';
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Opens an image safely in a new browser tab.
  * If the image is a base64 data URL, converts it to a Blob object URL first
@@ -47,9 +60,14 @@ export function openImageSafelyInNewTab(url: string, _title = 'Dokumen LOXER'): 
 
   try {
     if (trimmed.startsWith('data:image/')) {
+      // Never open raw SVG data URLs in a same-origin tab (executes embedded scripts)
+      if (/^data:image\/svg\+xml/i.test(trimmed)) {
+        console.warn('[imageViewerHelper] Blocked opening SVG data URL in new tab for XSS safety.');
+        return;
+      }
       const blob = dataUrlToBlob(trimmed);
       const blobUrl = URL.createObjectURL(blob);
-      const newWin = window.open(blobUrl, '_blank');
+      const newWin = window.open(blobUrl, '_blank', 'noopener,noreferrer');
       if (!newWin) {
         // Fallback if popup blocker intercepted
         const link = document.createElement('a');
@@ -62,6 +80,11 @@ export function openImageSafelyInNewTab(url: string, _title = 'Dokumen LOXER'): 
       }
       // Revoke blob URL after 1 minute to release memory
       setTimeout(() => URL.revokeObjectURL(blobUrl), 60000);
+      return;
+    }
+
+    if (!isSafeNavigationUrl(trimmed)) {
+      console.warn('[imageViewerHelper] Blocked unsafe image URL protocol.');
       return;
     }
 
@@ -104,6 +127,11 @@ export async function downloadImageSafely(url: string, filename = 'dokumen.png')
       document.body.removeChild(link);
       setTimeout(() => URL.revokeObjectURL(blobUrl), 20000);
       return true;
+    }
+
+    if (!isSafeNavigationUrl(trimmed)) {
+      console.warn('[imageViewerHelper] Blocked unsafe download URL protocol.');
+      return false;
     }
 
     // Try fetching as blob to bypass cross-origin browser preview navigation

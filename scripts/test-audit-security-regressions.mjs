@@ -1283,6 +1283,77 @@ async function runTests() {
     console.log('OK: BUG-022..BUG-028 regression checks passed');
   }
 
+  // BUG-029..BUG-035: Stage 2 Security & Logic Regressions
+  {
+    const { isLocalAdminBypassEnabled } = await import('../services/supabaseAdminAuth.js');
+
+    // BUG-029: isLocalAdminBypassEnabled must fail closed when NODE_ENV is unset or production
+    assert.strictEqual(
+      isLocalAdminBypassEnabled({}),
+      false,
+      'BUG-029a: Local admin bypass must fail closed when NODE_ENV and ALLOW_LOCAL_ADMIN_BYPASS are unset'
+    );
+    assert.strictEqual(
+      isLocalAdminBypassEnabled({ NODE_ENV: 'production', ALLOW_LOCAL_ADMIN_BYPASS: 'true' }),
+      false,
+      'BUG-029b: Local admin bypass must be disabled in production even if ALLOW_LOCAL_ADMIN_BYPASS=true'
+    );
+    assert.strictEqual(
+      isLocalAdminBypassEnabled({ NODE_ENV: 'development', ALLOW_LOCAL_ADMIN_BYPASS: 'true' }),
+      true,
+      'BUG-029c: Local admin bypass may be enabled explicitly in non-production'
+    );
+
+    // BUG-030: publish-smart-cv defines talentPostId; publish-smart-job imports node:crypto
+    const publishCvSrc = fs.readFileSync(path.join(CWD, 'api-legacy', 'admin', 'publish-smart-cv.js'), 'utf8');
+    assert.ok(
+      publishCvSrc.includes('const talentPostId ='),
+      'BUG-030a: publish-smart-cv.js must declare talentPostId before constructing talentPayload'
+    );
+    const publishJobSrc = fs.readFileSync(path.join(CWD, 'api-legacy', 'admin', 'publish-smart-job.js'), 'utf8');
+    assert.ok(
+      publishJobSrc.includes("import crypto from 'node:crypto'"),
+      'BUG-030b: publish-smart-job.js must import crypto from node:crypto for randomBytes'
+    );
+
+    // BUG-031: HTML escaping & CSV formula neutralization in employerFeatures & interviewCertificateService
+    const empSrc = fs.readFileSync(path.join(CWD, 'src', 'lib', 'employerFeatures.ts'), 'utf8');
+    assert.ok(empSrc.includes('function escapeHtml('), 'BUG-031a: employerFeatures.ts must escape HTML in interview letters');
+    assert.ok(empSrc.includes('/^[=+\\-@\\t\\r]/'), 'BUG-031b: employerFeatures.ts must neutralize CSV formula injection');
+
+    const certSrc = fs.readFileSync(path.join(CWD, 'src', 'lib', 'interviewCertificateService.ts'), 'utf8');
+    assert.ok(certSrc.includes('function escapeHtml('), 'BUG-031c: interviewCertificateService.ts must escape HTML in certificates');
+    assert.ok(!certSrc.includes('font-black;'), 'BUG-031d: interviewCertificateService.ts must not contain invalid CSS font-black;');
+
+    const imgHelperSrc = fs.readFileSync(path.join(CWD, 'src', 'lib', 'imageViewerHelper.ts'), 'utf8');
+    assert.ok(imgHelperSrc.includes('isSafeNavigationUrl'), 'BUG-031e: imageViewerHelper.ts must validate URL protocols');
+
+    // BUG-032: jsearch rate limiting & bounded page parameter
+    const jsearchSrc = fs.readFileSync(path.join(CWD, 'api-legacy', 'integrations', 'jsearch.js'), 'utf8');
+    assert.ok(jsearchSrc.includes('apiRateLimiter'), 'BUG-032a: jsearch.js must enforce apiRateLimiter');
+    assert.ok(jsearchSrc.includes('Math.min(20'), 'BUG-032b: jsearch.js must bound page parameter as integer');
+
+    // BUG-034: unifiedJobService must not double-paginate page >= 2 when limit is provided
+    const { searchUnifiedJobs } = await import('../services/unifiedJobService.js');
+    const { jobSearchCache } = await import('../services/resilienceService.js');
+    jobSearchCache.clear();
+    const p1 = await searchUnifiedJobs({ provider: 'all', page: 1, limit: 1 });
+    const p2 = await searchUnifiedJobs({ provider: 'all', page: 2, limit: 1 });
+    if (p1.hits >= 2) {
+      assert.strictEqual(p2.jobs.length, 1, 'BUG-034: Page 2 with limit=1 must return 1 job, not empty due to double slicing');
+      assert.notStrictEqual(p1.jobs[0]?.job_id, p2.jobs[0]?.job_id, 'BUG-034b: Page 2 job must differ from Page 1 job');
+    }
+
+    // BUG-035: AuthContext must not downgrade superadmin default admin to admin
+    const authCtxSrc = fs.readFileSync(path.join(CWD, 'src', 'contexts', 'AuthContext.tsx'), 'utf8');
+    assert.ok(
+      authCtxSrc.includes("nextMeta.role !== 'superadmin'"),
+      'BUG-035: AuthContext.tsx must preserve superadmin role on default admin login'
+    );
+
+    console.log('OK: BUG-029..BUG-035 regression checks passed');
+  }
+
   closeLocalDb();
   console.log('All security regression checks passed.');
 }

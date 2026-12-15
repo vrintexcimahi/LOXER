@@ -94,9 +94,20 @@ export async function searchUnifiedJobs(params = {}) {
   // 3. Default Aggregator Mode ('all')
   // Concurrently fetch from internal DB + Careerjet with Promise.allSettled
   // so slow or failing third-party providers do not stall or break healthy providers and internal listings.
+  const numLimit = limit ? Math.max(1, Math.min(200, Number(limit) || 10)) : null;
+  const numPage = Math.max(1, Number(page) || 1);
+  const internalFetchLimit = numLimit ? Math.min(200, numPage * numLimit) : 100;
+
   const settledResults = await Promise.allSettled([
-    // A. Internal LOXER jobs (local DB)
-    Promise.resolve().then(() => searchInternalJobs({ keywords, location, page, limit: limit ? Number(limit) : 100 })),
+    // A. Internal LOXER jobs (local DB) — fetch from page 1 up to page*limit so final slicing doesn't double-paginate
+    Promise.resolve().then(() =>
+      searchInternalJobs({
+        keywords,
+        location,
+        page: numLimit ? 1 : numPage,
+        limit: internalFetchLimit,
+      })
+    ),
 
     // B. Careerjet (only if configured)
     process.env.CAREERJET_API_KEY
@@ -140,11 +151,9 @@ export async function searchUnifiedJobs(params = {}) {
     (internalResult.hits || 0) +
     (careerjetResult.hits || 0);
 
-  const numLimit = limit ? Math.max(1, Number(limit)) : null;
-  const numPage = Math.max(1, Number(page) || 1);
   const totalJobs = uniqueJobs.length;
   const totalPages = numLimit
-    ? Math.max(1, Math.ceil(totalJobs / numLimit))
+    ? Math.max(1, Math.ceil(Math.max(totalJobs, totalHits) / numLimit))
     : Math.max(
         internalResult.pages || 0,
         careerjetResult.pages || 0,

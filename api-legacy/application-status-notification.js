@@ -19,12 +19,16 @@ async function verifyCaller(adminClient, token) {
   const caller = userData.user;
   const { data: meta, error: metaError } = await adminClient
     .from('users_meta')
-    .select('role')
+    .select('role, is_banned')
     .eq('id', caller.id)
     .maybeSingle();
 
   if (metaError) {
     return { error: { status: 500, message: metaError.message } };
+  }
+
+  if (meta?.is_banned) {
+    return { error: { status: 403, message: 'Forbidden' } };
   }
 
   if (!meta || !['admin', 'employer', 'superadmin'].includes(meta.role)) {
