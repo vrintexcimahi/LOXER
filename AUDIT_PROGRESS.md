@@ -1,7 +1,7 @@
 # AUDIT_PROGRESS — 2026-11-30
 Status: COMPLETE
 Branch: audit/2026-11-30-ultramax   Baseline commit: 7ece923efd13e53e685eb6f58fd4729e79b2c345   Tag: audit-baseline-2026-11-30
-HEAD terakhir: 8927ae2   Update terakhir: 2026-12-04T02:03:00+07:00   Agent: Antigravity (Gemini 4 Hydrogen XHigh)
+HEAD terakhir: 8cdaca8   Update terakhir: 2026-12-15T15:25:00+07:00   Agent: Gemini Full Autonomous Mode (WindowsPCAndLinuxHub)
 Modul stack aktif: TypeScript / Node, React / Vite Frontend, SQLite / Supabase PostgreSQL, AI / LLM (9Router), Skrip Server
 Tool & versi: Node v26.5.1 | npm 11.17.0 | TypeScript 5.5.3 | Vite 5.4.21 | ESLint 9.9.1 | Python 3.14.5 (PIL 12.3.0)
 Working tree awal kotor (untracked): stashed via `git stash push -u` -> stash commit `fdca6d2e7e6d290f2657e889cc7d2b9140976fe0` (`data/private_documents/*`, `public/uploads/interview_audio/*`); `google-ai/` adalah sub-repo git terpisah (diabaikan git stash, tidak disentuh).
@@ -69,6 +69,24 @@ Working tree awal kotor (untracked): stashed via `git stash push -u` -> stash co
 | BUG-019 | Critical | [TERBUKTI] | [SPEC] | `server/handlers/authHandlers.js:144-170`, `server/handlers/smartExtractHandlers.js:154` | fixed | `0691010` | `test-audit-security-regressions.mjs` (BUG-019a..b) + clean-room `test:audit` |
 | BUG-020 | High | [TERBUKTI] | [SPEC] | `server/localDb.js:16-25,873-886` | fixed | `e1f12ca` | `test-audit-security-regressions.mjs` (BUG-020a..b) + clean-room `test:audit` |
 | BUG-021 | Medium | [TERBUKTI] | [TEST] | `scripts/seed-local.mjs:43-58` | fixed | `be3c002` | Clean-room `npm run db:seed && npm run test:local && npm run test:audit` |
+| BUG-022 | Critical | [TERBUKTI] | [SPEC] | `server/handlers/{shared,authHandlers}.js` | fixed | `29a1b7b` | `test-audit-security-regressions.mjs` (BUG-022..028) + `test:local` |
+| BUG-023 | Critical | [TERBUKTI] | [SPEC] | `server/handlers/dbQueryHandlers.js` | fixed | `29a1b7b` | `test-audit-security-regressions.mjs` (BUG-023) + `test:local` |
+| BUG-024 | Critical | [TERBUKTI] | [SPEC] | `server/handlers/dbQueryHandlers.js` | fixed | `29a1b7b` | `test-audit-security-regressions.mjs` (BUG-024) + `test:local` |
+| BUG-025 | High | [TERBUKTI] | [SPEC] | `server/handlers/mobileStorageHandlers.js`, `server/storageService.js`, `src/pages/admin/AdminSystemSettings.tsx` | fixed | `29a1b7b` | `test-storage-service.mjs` + `test-audit-security-regressions.mjs` (BUG-025) |
+| BUG-026 | High | [TERBUKTI] | [SPEC] | `src/lib/sanitizeSvg.ts`, `src/components/ui/AppLogo.tsx`, `src/pages/admin/AdminSystemSettings.tsx` | fixed | `29a1b7b` | `typecheck` + `lint` + `build` |
+| BUG-027 | High | [TERBUKTI] | [SPEC] | `server/handlers/{adminUsersDevicesHandlers,authHandlers,shared}.js`, `api-legacy/device/register.js` | fixed | `29a1b7b` | `test-audit-security-regressions.mjs` (BUG-027) + `test:local` |
+| BUG-028 | Medium | [TERBUKTI] | [SPEC] | `server/handlers/{interview,backupMaintenance,document,talent,adminUsersDevices}Handlers.js`, `server/localApiHandler.js`, `server/viteMiddlewares.ts` | fixed | `29a1b7b` | `test-audit-security-regressions.mjs` (BUG-028) + `test:local` |
+| BUG-029 | Critical | [TERBUKTI] | [SPEC] | `services/supabaseAdminAuth.js`, `api-legacy/admin/*.js`, `api-legacy/application-status-notification.js` | fixed | `9be09c3` | `test-audit-security-regressions.mjs` (BUG-029a..c) |
+| BUG-030 | Critical | [TERBUKTI] | [SPEC] | `api-legacy/admin/{publish-smart-cv,publish-smart-job}.js` | fixed | `9be09c3` | `test-audit-security-regressions.mjs` (BUG-030a..b) |
+| BUG-031 | High | [TERBUKTI] | [SPEC] | `src/lib/{employerFeatures,interviewCertificateService,imageViewerHelper}.ts` | fixed | `9be09c3` | `test-audit-security-regressions.mjs` (BUG-031a..e) + `check:prod` |
+| BUG-032 | High | [TERBUKTI] | [SPEC] | `api-legacy/integrations/jsearch.js` | fixed | `9be09c3` | `test-audit-security-regressions.mjs` (BUG-032a..b) |
+| BUG-033 | High | [TERBUKTI] | [SPEC] | `api-legacy/admin/{applications/void-stale,audit-logs/archive,users,user-data,devices}.js`, `api-legacy/mobile/device.js` | fixed | `9be09c3` | `check:prod` + `test:audit` |
+| BUG-034 | Medium | [TERBUKTI] | [TEST] | `services/{unifiedJobService,internalJobService}.js` | fixed | `9be09c3` | `test-audit-security-regressions.mjs` (BUG-034a..b) |
+| BUG-035 | Medium | [TERBUKTI] | [SPEC] | `src/contexts/AuthContext.tsx` | fixed | `9be09c3` | `test-audit-security-regressions.mjs` (BUG-035) + `check:prod` |
+| BUG-036 | Critical | [TERBUKTI] | [SPEC] | `src/pages/admin/AdminInternalLogin.tsx` | fixed | `8cdaca8` | `test-audit-security-regressions.mjs` (BUG-036) + `check:prod` |
+| BUG-037 | High | [TERBUKTI] | [SPEC] | `mobile/android/.../{OriginSecurityManager,LoxerNativeBridge}.kt` | fixed | `8cdaca8` | `test-audit-security-regressions.mjs` (BUG-037a..b) |
+| BUG-038 | High | [TERBUKTI] | [SPEC] | `mobile/android/.../{LoxerWebViewClient,NativeDownloadManager}.kt`, `AndroidManifest.xml` | fixed | `8cdaca8` | `test-audit-security-regressions.mjs` (BUG-038a..c) |
+| BUG-039 | High | [TERBUKTI] | [SPEC] | `mobile/ios/LoxerApp/{WebViewNavigationDelegate,LoxerScriptMessageHandler}.swift` | fixed | `8cdaca8` | `test-audit-security-regressions.mjs` (BUG-039a..b) |
 
 ## Simplifikasi & Optimasi Kelas-B
 | Commit | Scope | Baseline | After | Verifikasi | Rollback |
@@ -88,6 +106,7 @@ Working tree awal kotor (untracked): stashed via `git stash push -u` -> stash co
 |---|---|---|---|
 | Putaran 1 | 2 Crit/High + 1 Med (`BUG-019` hardcoded `'kayaraya3+'` auth fallback, `BUG-020` prod `JWT_SECRET` fail-open, `BUG-021` `seed-local.mjs` stub hash no-op) | Ya (`0691010`, `e1f12ca`, `be3c002`) | Ya (`test:local` + `test:audit` clean-room 100% PASS) |
 | Putaran 2 (Clean-Room Final `8927ae2`) | 0 Crit / 0 High / 0 Med / 0 Low (`npm ci`, `check:prod`, `db:seed`, `check:env`, `test:local` 10/10, `test:audit` 3/3) | N/A | **CONVERGED** |
+| Putaran 3 (Deep Audit Tahap 1–3 `29a1b7b`..`8cdaca8`) | 6 Crit / 9 High / 3 Med (`BUG-022..BUG-039`: auth/RBAC/IDOR, storage/SVG XSS, legacy API crashes, print/CSV XSS, pagination, admin fallback, Android/iOS WebView) | Ya (`29a1b7b`, `9be09c3`, `8cdaca8`) | **CONVERGED** (`check:prod` + `test:audit` + `test:local` 10/10 PASS) |
 
 ## Dismissed (false positive / dibantah)
 - `public/downloads/*.apk`, `public/uploads/companies/*.png`, `public/delete-account.html`, `public/privacy.html`, `public/.well-known/assetlinks.json`: dipertahankan karena merupakan artifak APK, logo mitra terhubung DB, kebijakan legal Play Store, dan Android Digital Asset Links.
