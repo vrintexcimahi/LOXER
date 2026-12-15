@@ -191,7 +191,15 @@ async function handleTrafficTrack(req, res) {
 
     // Otherwise, create a new web_traffic_log row
     const newLogId = crypto.randomUUID();
-    const cfCity = req.headers['cf-ipcity'] ? decodeURIComponent(String(req.headers['cf-ipcity'])) : null;
+    const rawCfCity = req.headers['cf-ipcity'] ? String(req.headers['cf-ipcity']) : null;
+    let cfCity = rawCfCity;
+    if (rawCfCity) {
+      try {
+        cfCity = decodeURIComponent(rawCfCity);
+      } catch {
+        cfCity = rawCfCity;
+      }
+    }
     const cfCountry = req.headers['cf-ipcountry'] ? String(req.headers['cf-ipcountry']) : null;
     const detectedCity = body.city || cfCity || req.headers['x-vercel-ip-city'] || null;
     const detectedCountry = body.country || cfCountry || req.headers['x-vercel-ip-country'] || 'ID';

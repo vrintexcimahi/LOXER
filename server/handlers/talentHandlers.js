@@ -333,6 +333,7 @@ export async function handleAdminTalentsAutoArchiveNoPhoto(req, res) {
       });
     }
 
+    const newlyArchivedCount = matchingRows.filter((r) => r.is_archived !== 1).length;
     const now = new Date().toISOString();
     // Update all matching rows to be archived and unpublished
     const updateSql = `
@@ -366,8 +367,9 @@ export async function handleAdminTalentsAutoArchiveNoPhoto(req, res) {
 
     return sendJson(res, 200, {
       ok: true,
-      archived_count: matchingRows.length,
-      message: `Berhasil mengarsipkan otomatis ${matchingRows.length} biodata pelamar yang tidak terdeteksi foto profilnya.`,
+      archived_count: newlyArchivedCount,
+      total_matching: matchingRows.length,
+      message: `Berhasil mengarsipkan otomatis ${newlyArchivedCount} biodata pelamar yang tidak terdeteksi foto profilnya.`,
       updated_rows: updatedRows,
     });
   } catch (err) {

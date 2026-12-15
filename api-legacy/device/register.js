@@ -103,7 +103,6 @@ export default async function handler(req, res) {
         .update({
           ...deviceRecord,
           user_id: userId || existing.user_id,
-          is_revoked: false,
         })
         .eq('id', existing.id);
 

@@ -282,7 +282,7 @@ function createAdminUsersMiddleware(env: Record<string, string>) {
       } else if (category === 'internal') {
         query = query.in('role', ['superadmin', 'admin', 'marketing', 'customer_service']);
       } else if (category === 'user') {
-        query = query.in('role', ['seeker', 'employer', 'jasa']);
+        query = query.in('role', ['seeker', 'employer', 'jasa', 'freelancer']);
       }
 
       if (sort === 'newest') query = query.order('created_at', { ascending: false });
@@ -292,7 +292,7 @@ function createAdminUsersMiddleware(env: Record<string, string>) {
       const [{ data, count, error }, internalCountRes, userCountRes] = await Promise.all([
         query.range(from, to),
         adminClient.from('users_meta').select('*', { count: 'exact', head: true }).in('role', ['superadmin', 'admin', 'marketing', 'customer_service']),
-        adminClient.from('users_meta').select('*', { count: 'exact', head: true }).in('role', ['seeker', 'employer', 'jasa']),
+        adminClient.from('users_meta').select('*', { count: 'exact', head: true }).in('role', ['seeker', 'employer', 'jasa', 'freelancer']),
       ]);
 
       if (error) {

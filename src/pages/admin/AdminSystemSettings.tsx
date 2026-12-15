@@ -34,6 +34,7 @@ import {
 } from 'lucide-react';
 import GodModeLayout from './GodModeLayout';
 import AppLogo from '../../components/ui/AppLogo';
+import { sanitizeSvgMarkup } from '../../lib/sanitizeSvg';
 import {
   SystemSettings,
   DEFAULT_SYSTEM_SETTINGS,
@@ -253,9 +254,17 @@ export default function AdminSystemSettings() {
 
       // 2. Upload to storage endpoint for clean persistent URL
       try {
+        const authToken =
+          typeof window !== 'undefined'
+            ? window.localStorage.getItem('loxer_local_auth_token') ||
+              window.localStorage.getItem('loxer_local_auth_token_admin')
+            : '';
         const res = await fetch('/api/storage/upload', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: {
+            'Content-Type': 'application/json',
+            ...(authToken ? { Authorization: `Bearer ${authToken}` } : {}),
+          },
           body: JSON.stringify({
             file: dataUri,
             folder: 'branding',
@@ -1341,7 +1350,7 @@ export default function AdminSystemSettings() {
                               {preset.type === 'svg' ? (
                                 <div
                                   className="w-full h-full"
-                                  dangerouslySetInnerHTML={{ __html: preset.val }}
+                                  dangerouslySetInnerHTML={{ __html: sanitizeSvgMarkup(preset.val) }}
                                 />
                               ) : (
                                 <img src={preset.val} alt={preset.name} className="w-full h-full object-contain" />

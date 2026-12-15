@@ -104,10 +104,13 @@ async function testAuditFixes() {
       assert(Boolean(notif), `3.1 Notification persisted with is_read=${notif?.is_read}`);
     }
 
-    // 4. Test empty update in handleDbQuery (graceful fallback)
+    // 4. Test empty update in handleDbQuery (graceful fallback, authenticated)
     const emptyUpdateRes = await fetch(`${baseUrl}/api/local/db/query`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${adminToken}`,
+      },
       body: JSON.stringify({
         table: 'seeker_education',
         action: 'update',
@@ -214,7 +217,10 @@ async function testAuditFixes() {
 
       const applyRes = await fetch(`${baseUrl}/api/local/db/query`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${adminToken}`,
+        },
         body: JSON.stringify({
           table: 'applications',
           action: 'insert',
@@ -344,11 +350,14 @@ async function testAuditFixes() {
     });
     assert(injectionUpsertRes.status === 400, '17. Security (F-002): SQL injection via onConflict blocked with 400');
 
-    // Safe upsert on applications (without created_at crash)
+    // Safe upsert on applications (without created_at crash, authenticated)
     const testAppUpsertId = 'upsert_app_' + Date.now();
     const appUpsertRes = await fetch(`${baseUrl}/api/local/db/query`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${adminToken}`,
+      },
       body: JSON.stringify({
         table: 'applications',
         action: 'upsert',

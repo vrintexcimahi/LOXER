@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { useSystemSettings } from '../../lib/systemSettingsService';
+import { sanitizeSvgMarkup } from '../../lib/sanitizeSvg';
 
 export interface AppLogoProps {
   variant?: 'navbar' | 'footer' | 'sidebar' | 'auth' | 'compact' | 'hero' | 'guide';
@@ -58,11 +59,11 @@ export default function AppLogo({
       title={title}
     >
       {shouldShowImage && (
-        assets?.appLogoSvgCode && assets.appLogoSvgCode.trim().startsWith('<svg') ? (
+        assets?.appLogoSvgCode && sanitizeSvgMarkup(assets.appLogoSvgCode) ? (
           <div
             className={`inline-flex items-center justify-center shrink-0 ${imgClassName}`}
             style={{ height: `${logoHeight}px`, width: 'auto' }}
-            dangerouslySetInnerHTML={{ __html: assets.appLogoSvgCode }}
+            dangerouslySetInnerHTML={{ __html: sanitizeSvgMarkup(assets.appLogoSvgCode) }}
           />
         ) : (
           <img

@@ -238,7 +238,7 @@ export async function handleRecordInterviewTurn(req, res) {
   execute(
     `INSERT INTO interview_transcripts (id, session_id, speaker, message, question_index)
      VALUES (?, ?, 'candidate', ?, ?)`,
-    [answerId, session_id, candidate_answer.trim(), question_index]
+    [answerId, session.id, candidate_answer.trim(), question_index]
   );
 
   const nextIdx = question_index + 1;
@@ -250,10 +250,10 @@ export async function handleRecordInterviewTurn(req, res) {
     execute(
       `INSERT INTO interview_transcripts (id, session_id, speaker, message, question_index)
        VALUES (?, ?, 'ai', ?, ?)`,
-      [nextQId, session_id, nextQ.question, nextIdx]
+      [nextQId, session.id, nextQ.question, nextIdx]
     );
 
-    execute(`UPDATE interview_sessions SET current_question_idx = ? WHERE id = ?`, [nextIdx, session_id]);
+    execute(`UPDATE interview_sessions SET current_question_idx = ? WHERE id = ?`, [nextIdx, session.id]);
 
     return sendJson(res, 200, {
       success: true,
@@ -263,8 +263,8 @@ export async function handleRecordInterviewTurn(req, res) {
     });
   } else {
     // Saat finished, jangan set idx melebihi questions.length-1 agar tidak out-of-bounds
-    const finalIdx = questions.length - 1;
-    execute(`UPDATE interview_sessions SET current_question_idx = ?, status = 'completed' WHERE id = ?`, [finalIdx, session_id]);
+    const finalIdx = Math.max(0, questions.length - 1);
+    execute(`UPDATE interview_sessions SET current_question_idx = ?, status = 'completed' WHERE id = ?`, [finalIdx, session.id]);
     return sendJson(res, 200, {
       success: true,
       is_finished: true,
@@ -284,7 +284,7 @@ export async function handleEvaluateInterview(req, res) {
   const session = auth.session;
 
   // Return existing scorecard if session was already evaluated
-  const existingScorecard = queryOne(`SELECT * FROM interview_scorecards WHERE session_id = ?`, [session_id]);
+  const existingScorecard = queryOne(`SELECT * FROM interview_scorecards WHERE session_id = ?`, [session.id]);
   if (existingScorecard && session.status === 'completed') {
     return sendJson(res, 200, {
       success: true,
@@ -308,7 +308,7 @@ export async function handleEvaluateInterview(req, res) {
   try { questions = JSON.parse(session.questions_json || '[]'); } catch {}
   const transcripts = queryAll(
     `SELECT * FROM interview_transcripts WHERE session_id = ? ORDER BY created_at ASC`,
-    [session_id]
+    [session.id]
   );
 
   const evalResult = await evaluateInterviewTranscript({
@@ -328,7 +328,7 @@ export async function handleEvaluateInterview(req, res) {
      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     [
       scorecardId,
-      session_id,
+      session.id,
       evalResult.overall_score,
       evalResult.technical_score,
       evalResult.communication_score,
@@ -343,14 +343,14 @@ export async function handleEvaluateInterview(req, res) {
 
   execute(
     `UPDATE interview_sessions SET status = 'completed', completed_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ?`,
-    [session_id]
+    [session.id]
   );
 
   return sendJson(res, 200, {
     success: true,
     scorecard: {
       id: scorecardId,
-      session_id,
+      session_id: session.id,
       ...evalResult,
     },
   });
@@ -528,7 +528,7 @@ export async function handleInterviewAiRespondTurn(req, res) {
   execute(
     `INSERT INTO interview_transcripts (id, session_id, speaker, message, question_index)
      VALUES (?, ?, 'candidate', ?, ?)`,
-    [answerId, session_id, candidate_answer.trim(), question_index]
+    [answerId, session.id, candidate_answer.trim(), question_index]
   );
 
   const transcripts = queryAll(
@@ -553,19 +553,19 @@ export async function handleInterviewAiRespondTurn(req, res) {
   execute(
     `INSERT INTO interview_transcripts (id, session_id, speaker, message, question_index)
      VALUES (?, ?, 'ai', ?, ?)`,
-    [aiMessageId, session_id, turnResult.ai_response_text, turnResult.next_question_idx]
+    [aiMessageId, session.id, turnResult.ai_response_text, turnResult.next_question_idx]
   );
 
   // Update session progress
   if (turnResult.is_finished) {
     execute(
       `UPDATE interview_sessions SET current_question_idx = ?, status = 'completed' WHERE id = ?`,
-      [questions.length - 1, session_id]
+      [Math.max(0, questions.length - 1), session.id]
     );
   } else {
     execute(
       `UPDATE interview_sessions SET current_question_idx = ? WHERE id = ?`,
-      [turnResult.next_question_idx, session_id]
+      [turnResult.next_question_idx, session.id]
     );
   }
 

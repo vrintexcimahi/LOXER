@@ -74,10 +74,15 @@ export function verifyUserToken(req) {
     if (!token) return null;
     const decoded = verifyTokenLenient(token, 7 * 24 * 3600);
     if (decoded && (decoded.sub || decoded.id)) {
+      const uid = decoded.sub || decoded.id;
+      const meta = queryOne('SELECT role, is_banned FROM users_meta WHERE id = ?', [uid]);
+      if (meta?.is_banned) {
+        return null;
+      }
       return {
-        id: decoded.sub || decoded.id,
+        id: uid,
         email: decoded.email || '',
-        role: decoded.role || 'seeker',
+        role: meta?.role || decoded.role || 'seeker',
         user_metadata: decoded.user_metadata || {},
       };
     }
@@ -151,9 +156,7 @@ export function isAllowedAdminEmail(email) {
     norm === defaultAdmin ||
     norm === 'vrintex' ||
     norm === 'vrintex@loxer.app' ||
-    norm === 'admin@loxer.app' ||
-    norm.startsWith('vrintex@') ||
-    norm.startsWith('admin@')
+    norm === 'admin@loxer.app'
   );
 }
 
@@ -226,7 +229,13 @@ export function verifyAdminRequest(req) {
 
   // 2. Direct role check in verified JWT
   if (tokenRole === 'admin' || tokenRole === 'superadmin') {
-    const callerMeta = callerId ? queryOne('SELECT role, email FROM users_meta WHERE id = ?', [callerId]) : null;
+    const callerMeta = callerId ? queryOne('SELECT role, email, is_banned FROM users_meta WHERE id = ?', [callerId]) : null;
+    if (callerMeta?.is_banned) {
+      return { ok: false, status: 403, message: 'Forbidden: Akun administrator telah disuspend.' };
+    }
+    if (callerMeta && callerMeta.role !== 'admin' && callerMeta.role !== 'superadmin' && !isAllowedAdminEmail(tokenEmail)) {
+      return { ok: false, status: 403, message: 'Forbidden: Hak akses administrator telah dicabut.' };
+    }
     return {
       ok: true,
       callerId: callerId || 'admin-vrintex-root',
@@ -235,10 +244,13 @@ export function verifyAdminRequest(req) {
     };
   }
 
-  // 3. Direct email check in verified JWT (e.g. vrintex@loxer.app, admin@loxer.app)
+  // 3. Direct email check in verified JWT (exact configured admin emails only)
   if (isAllowedAdminEmail(tokenEmail)) {
     if (callerId) {
-      const existing = queryOne('SELECT role FROM users_meta WHERE id = ?', [callerId]);
+      const existing = queryOne('SELECT role, is_banned FROM users_meta WHERE id = ?', [callerId]);
+      if (existing?.is_banned) {
+        return { ok: false, status: 403, message: 'Forbidden: Akun administrator telah disuspend.' };
+      }
       if (!existing) {
         try {
           execute('INSERT OR REPLACE INTO users_meta (id, email, role, created_at, is_banned) VALUES (?, ?, ?, ?, 0)', [
@@ -268,7 +280,10 @@ export function verifyAdminRequest(req) {
 
   // 4. Database check by callerId
   if (callerId) {
-    const callerMeta = queryOne('SELECT role, email FROM users_meta WHERE id = ?', [callerId]);
+    const callerMeta = queryOne('SELECT role, email, is_banned FROM users_meta WHERE id = ?', [callerId]);
+    if (callerMeta?.is_banned) {
+      return { ok: false, status: 403, message: 'Forbidden: Akun administrator telah disuspend.' };
+    }
     if (callerMeta && (callerMeta.role === 'admin' || callerMeta.role === 'superadmin')) {
       return { ok: true, callerId, callerMeta, callerEmail: callerMeta.email || tokenEmail };
     }
@@ -285,7 +300,10 @@ export function verifyAdminRequest(req) {
 
   // 5. Database check by token email
   if (tokenEmail) {
-    const metaByEmail = queryOne('SELECT id, role, email FROM users_meta WHERE LOWER(email) = ?', [tokenEmail]);
+    const metaByEmail = queryOne('SELECT id, role, email, is_banned FROM users_meta WHERE LOWER(email) = ?', [tokenEmail]);
+    if (metaByEmail?.is_banned) {
+      return { ok: false, status: 403, message: 'Forbidden: Akun administrator telah disuspend.' };
+    }
     if (metaByEmail && (metaByEmail.role === 'admin' || metaByEmail.role === 'superadmin')) {
       return { ok: true, callerId: metaByEmail.id, callerMeta: metaByEmail, callerEmail: metaByEmail.email };
     }

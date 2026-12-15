@@ -120,10 +120,34 @@ async function runTests() {
       if (!statusJson.ok || !statusJson.stats) throw new Error('Invalid /api/storage/status payload');
       console.log(`✅ 6. /api/storage/status verified: driver=${statusJson.stats.driver}, files=${statusJson.stats.fileCount}`);
 
-      // 6.2 Test /api/storage/upload endpoint
-      const apiUploadRes = await safeFetch(`${baseUrl}/api/storage/upload`, {
+      // 6.2 Test /api/storage/upload endpoint (must reject unauthenticated, accept authenticated)
+      const unauthUploadRes = await safeFetch(`${baseUrl}/api/storage/upload`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          file: SAMPLE_PNG_DATA_URI,
+          folder: 'test_uploads',
+          filenamePrefix: 'unauth_pic',
+        }),
+      });
+      if (unauthUploadRes.status !== 401) {
+        throw new Error(`Unauthenticated /api/storage/upload should return 401, got ${unauthUploadRes.status}`);
+      }
+
+      const preLoginRes = await safeFetch(`${baseUrl}/api/local/auth/login`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email: 'vrintex@loxer.app', password: 'kayaraya3+' }),
+      });
+      const preLoginJson = await preLoginRes.json();
+      const uploadAuthToken = preLoginJson?.data?.session?.access_token || 'local-admin-test-token';
+
+      const apiUploadRes = await safeFetch(`${baseUrl}/api/storage/upload`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${uploadAuthToken}`,
+        },
         body: JSON.stringify({
           file: SAMPLE_PNG_DATA_URI,
           folder: 'test_uploads',
@@ -134,7 +158,7 @@ async function runTests() {
       const apiUploadJson = await apiUploadRes.json();
       if (!apiUploadJson.ok || !apiUploadJson.data?.url) throw new Error('Invalid /api/storage/upload response');
       createdFiles.push(apiUploadJson.data.url);
-      console.log(`✅ 7. /api/storage/upload endpoint verified: ${apiUploadJson.data.url}`);
+      console.log(`✅ 7. /api/storage/upload endpoint verified (401 unauth + 200 auth): ${apiUploadJson.data.url}`);
 
       // 6.3 Test static file serving via HTTP
       const staticRes = await safeFetch(`${baseUrl}${apiUploadJson.data.url}`);

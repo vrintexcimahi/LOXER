@@ -45,7 +45,7 @@ export async function handleAdminUsers(req, res) {
   } else if (category === 'internal') {
     whereClause = "WHERE um.role IN ('superadmin', 'admin', 'marketing', 'customer_service')";
   } else if (category === 'user') {
-    whereClause = "WHERE um.role IN ('seeker', 'employer', 'jasa')";
+    whereClause = "WHERE um.role IN ('seeker', 'employer', 'jasa', 'freelancer')";
   }
 
   let orderBy = 'ORDER BY um.created_at DESC';
@@ -59,7 +59,7 @@ export async function handleAdminUsers(req, res) {
     `SELECT COUNT(*) as count FROM users_meta WHERE role IN ('superadmin', 'admin', 'marketing', 'customer_service')`
   );
   const userTotalRow = queryOne(
-    `SELECT COUNT(*) as count FROM users_meta WHERE role IN ('seeker', 'employer', 'jasa')`
+    `SELECT COUNT(*) as count FROM users_meta WHERE role IN ('seeker', 'employer', 'jasa', 'freelancer')`
   );
   const internalTotal = internalTotalRow?.count || 0;
   const userTotal = userTotalRow?.count || 0;
@@ -250,6 +250,7 @@ export async function handleDeviceRegister(req, res) {
 
   if (existing) {
     const nextUserId = userId || existing.user_id;
+    // Preserve is_revoked state so unauthenticated re-registration cannot un-revoke a revoked device
     execute(
       `UPDATE user_devices SET
         user_id = ?, device_type = ?, ui_profile = ?, device_brand = ?, device_model = ?,
@@ -257,7 +258,7 @@ export async function handleDeviceRegister(req, res) {
         architecture = ?, screen_width = ?, screen_height = ?, viewport_width = ?, viewport_height = ?,
         pixel_ratio = ?, orientation = ?, touch = ?, max_touch_points = ?, pointer_type = ?,
         hover_supported = ?, pwa = ?, language = ?, timezone = ?, last_ip = ?, last_seen_at = ?,
-        is_revoked = 0, updated_at = ?
+        updated_at = ?
       WHERE device_id = ?`,
       [
         nextUserId, deviceType, uiProfile, deviceBrand, deviceModel,

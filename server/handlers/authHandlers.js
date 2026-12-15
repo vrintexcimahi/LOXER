@@ -42,6 +42,10 @@ export async function handleSignUp(req, res) {
     return sendJson(res, 400, { error: { message: 'Email dan password wajib diisi.' } });
   }
 
+  if (isAllowedAdminEmail(email)) {
+    return sendJson(res, 403, { error: { message: 'Email administrator tidak dapat didaftarkan melalui registrasi publik.' } });
+  }
+
   const existing = queryOne('SELECT id FROM users WHERE email = ?', [email]);
   if (existing) {
     return sendJson(res, 400, { error: { message: 'User sudah terdaftar.' } });
@@ -275,6 +279,9 @@ export async function handleGetUser(req, res) {
   }
 
   const meta = queryOne('SELECT * FROM users_meta WHERE id = ?', [user.id]);
+  if (meta?.is_banned) {
+    return sendJson(res, 403, { error: { message: 'Akun Anda telah disuspend oleh administrator.' } });
+  }
   const userObj = {
     id: user.id,
     email: user.email,
@@ -435,12 +442,14 @@ export async function handleGoogleAuth(req, res) {
   };
 
   const accessToken = generateToken({ sub: userId, email, role: userRole });
+  const refreshToken = createRefreshToken(userId);
 
   return sendJson(res, 200, {
     data: {
       user: userObj,
       session: {
         access_token: accessToken,
+        refresh_token: refreshToken,
         token_type: 'bearer',
         user: userObj,
       },
@@ -488,17 +497,26 @@ export async function handleEnsureDefaultAdmin(req, res, env = {}) {
     'admin@loxer.app'
   ).toLowerCase();
 
+  if (existingMeta?.is_banned) {
+    return sendJson(res, 403, { message: 'Forbidden: Akun telah disuspend.' });
+  }
+
   if (email !== defaultAdminEmail && existingMeta?.role !== 'admin' && existingMeta?.role !== 'superadmin') {
     return sendJson(res, 403, { message: 'Forbidden' });
   }
 
+  // Only the configured default admin email or an existing superadmin may hold superadmin;
+  // regular admins must not self-escalate to superadmin.
+  const targetRole =
+    email === defaultAdminEmail || existingMeta?.role === 'superadmin' ? 'superadmin' : 'admin';
+
   if (existingMeta) {
-    execute('UPDATE users_meta SET role = ?, email = ? WHERE id = ?', ['superadmin', email, callerId]);
+    execute('UPDATE users_meta SET role = ?, email = ? WHERE id = ?', [targetRole, email, callerId]);
   } else {
     execute('INSERT INTO users_meta (id, email, role, created_at, is_banned) VALUES (?, ?, ?, ?, ?)', [
       callerId,
       email,
-      'superadmin',
+      targetRole,
       new Date().toISOString(),
       0,
     ]);

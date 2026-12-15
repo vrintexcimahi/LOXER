@@ -33,9 +33,14 @@ export function getStorageDriver() {
   return 'local';
 }
 
-// ---------------------------------------------------------------------------
-// File Signature (Magic Bytes) Verification
-// ---------------------------------------------------------------------------
+const MEDIA_PASSTHROUGH_MIME_EXTENSIONS = {
+  'audio/mpeg': '.mp3',
+  'audio/wav': '.wav',
+  'audio/ogg': '.ogg',
+  'audio/mp4': '.m4a',
+  'video/mp4': '.mp4',
+  'video/webm': '.webm',
+};
 const MIME_EXTENSIONS = {
   'image/jpeg': '.jpg',
   'image/png': '.png',
@@ -83,10 +88,19 @@ export function validateMagicBytes(buffer, mimeType) {
     return buffer[0] === 0x50 && buffer[1] === 0x4b && buffer[2] === 0x03 && buffer[3] === 0x04;
   }
 
-  // SVG: textual XML/SVG check
+  // SVG: textual XML/SVG check + XSS payload rejection
   if (mimeType === 'image/svg+xml') {
-    const head = buffer.subarray(0, 200).toString('utf8').trim().toLowerCase();
-    return head.includes('<svg') || (head.includes('<?xml') && head.includes('<svg'));
+    const content = buffer.toString('utf8');
+    const head = content.slice(0, 300).trim().toLowerCase();
+    if (!(head.includes('<svg') || (head.includes('<?xml') && head.includes('<svg')))) {
+      return false;
+    }
+    const dangerousSvgPattern =
+      /<\s*(script|foreignobject|iframe|object|embed)\b|on[a-z]+\s*=|javascript\s*:|vbscript\s*:|data\s*:\s*text\/html/i;
+    if (dangerousSvgPattern.test(content)) {
+      return false;
+    }
+    return true;
   }
 
   return false;
@@ -180,7 +194,7 @@ async function uploadToS3(key, buffer, mimeType) {
 // ---------------------------------------------------------------------------
 function uploadToLocal(folder, filename, buffer) {
   // Sanitize folder and filename
-  const cleanFolder = (folder || 'uploads').replace(/[^a-zA-Z0-9_-]/g, '');
+  const cleanFolder = (folder || 'uploads').replace(/[^a-zA-Z0-9_-]/g, '') || 'uploads';
   const cleanFilename = path.basename(filename).replace(/[^a-zA-Z0-9._-]/g, '_');
 
   const targetDir = path.join(PUBLIC_UPLOADS_DIR, cleanFolder);
@@ -220,7 +234,10 @@ export async function uploadBuffer({ buffer, filename, mimeType, folder = 'uploa
   if (normalizedMime === 'application/pdf' && buffer.length > 5 * 1024 * 1024) {
     throw new Error(`Ukuran dokumen PDF melebihi batas maksimal 5MB (${(buffer.length / (1024 * 1024)).toFixed(1)}MB).`);
   }
-  const ext = MIME_EXTENSIONS[normalizedMime] || path.extname(filename) || '.bin';
+  const ext = MIME_EXTENSIONS[normalizedMime] || MEDIA_PASSTHROUGH_MIME_EXTENSIONS[normalizedMime];
+  if (!ext) {
+    throw new Error(`Tipe berkas '${normalizedMime}' tidak diizinkan untuk diunggah.`);
+  }
 
   // Magic bytes security verification for known formats
   if (MIME_EXTENSIONS[normalizedMime]) {

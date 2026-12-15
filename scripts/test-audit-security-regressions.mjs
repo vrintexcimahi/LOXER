@@ -1100,6 +1100,189 @@ async function runTests() {
     console.log('OK: SVG gzip middleware & check-env strict preflight checks passed');
   }
 
+  // BUG-022..BUG-028: Comprehensive security & logic regression checks
+  {
+    const { createLocalDbMiddleware } = await import('../server/localApiHandler.js');
+    const { isAllowedAdminEmail } = await import('../server/handlers/shared.js');
+    const { validateMagicBytes } = await import('../server/storageService.js');
+    const db = getLocalDb();
+    const mw = createLocalDbMiddleware({ VITE_USE_LOCAL_DB: 'true' });
+    const { server, baseUrl } = await createMiddlewareServer(mw);
+
+    const evilEmail = `admin@evil-${Date.now()}.example.com`;
+    const victimEmail = `victim-${Date.now()}@example.com`;
+    const testDeviceId = `dev-revoke-test-${Date.now()}`;
+    let evilUserId = null;
+    let victimUserId = null;
+
+    try {
+      // BUG-022: isAllowedAdminEmail must NOT match arbitrary admin@* or vrintex@* domains
+      assert.strictEqual(isAllowedAdminEmail('admin@evil.com'), false, 'BUG-022a: admin@evil.com must not be allowed');
+      assert.strictEqual(isAllowedAdminEmail('vrintex@evil.com'), false, 'BUG-022b: vrintex@evil.com must not be allowed');
+      assert.strictEqual(isAllowedAdminEmail('vrintex@loxer.app'), true, 'BUG-022c: vrintex@loxer.app must be allowed');
+
+      // Public signup with reserved admin email must be blocked (403)
+      const reservedSignup = await fetch(`${baseUrl}/api/local/auth/signup`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email: 'admin@loxer.app', password: 'Password123!' }),
+      });
+      assert.strictEqual(reservedSignup.status, 403, `BUG-022d: Reserved admin signup must return 403 (got ${reservedSignup.status})`);
+
+      // Signup with admin@evil.example.com succeeds as seeker, but MUST NOT get admin access!
+      const evilSignup = await fetch(`${baseUrl}/api/local/auth/signup`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email: evilEmail, password: 'Password123!' }),
+      });
+      assert.strictEqual(evilSignup.status, 200, `BUG-022e: Normal signup should succeed (got ${evilSignup.status})`);
+      const evilJson = await evilSignup.json();
+      const evilToken = evilJson?.data?.session?.access_token;
+      evilUserId = evilJson?.data?.user?.id;
+      assert.ok(evilToken && evilUserId, 'BUG-022e: Signup must return token and user id');
+
+      const adminProbe = await fetch(`${baseUrl}/api/admin/users`, {
+        headers: { Authorization: `Bearer ${evilToken}` },
+      });
+      assert.strictEqual(adminProbe.status, 403, `BUG-022f: admin@evil token must be rejected on /api/admin/users (got ${adminProbe.status})`);
+
+      // BUG-023: Empty update must NOT bypass auth/RBAC guards to dump sensitive tables
+      const emptyUpdateDump = await fetch(`${baseUrl}/api/local/db/query`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ table: 'admin_sessions', action: 'update', data: {}, filters: [] }),
+      });
+      assert.ok(
+        emptyUpdateDump.status === 401 || emptyUpdateDump.status === 403,
+        `BUG-023a: Unauth empty update on admin_sessions must be blocked (got ${emptyUpdateDump.status})`
+      );
+
+      const emptyUpdateUsers = await fetch(`${baseUrl}/api/local/db/query`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ table: 'users', action: 'update', data: {}, filters: [] }),
+      });
+      assert.strictEqual(emptyUpdateUsers.status, 403, `BUG-023b: Empty update on users must be blocked (got ${emptyUpdateUsers.status})`);
+
+      // BUG-024: applications insert must require auth, forbid non-applied status, and forbid users_meta upsert/cross-user filter
+      const unauthAppInsert = await fetch(`${baseUrl}/api/local/db/query`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          table: 'applications',
+          action: 'insert',
+          data: { id: 'forged-app-id', job_id: 'any', seeker_id: 'any', status: 'hired' },
+        }),
+      });
+      assert.strictEqual(unauthAppInsert.status, 401, `BUG-024a: Unauth applications insert must return 401 (got ${unauthAppInsert.status})`);
+
+      const victimSignup = await fetch(`${baseUrl}/api/local/auth/signup`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email: victimEmail, password: 'Password123!' }),
+      });
+      const victimJson = await victimSignup.json();
+      victimUserId = victimJson?.data?.user?.id;
+
+      // Cross-user users_meta update via email filter must be blocked (403)
+      const crossMetaUpdate = await fetch(`${baseUrl}/api/local/db/query`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${evilToken}` },
+        body: JSON.stringify({
+          table: 'users_meta',
+          action: 'update',
+          data: { email: 'hijacked@example.com' },
+          filters: [{ column: 'email', op: 'eq', value: victimEmail }],
+        }),
+      });
+      assert.strictEqual(crossMetaUpdate.status, 403, `BUG-024b: Cross-user users_meta update via email filter must return 403 (got ${crossMetaUpdate.status})`);
+
+      // users_meta upsert by non-admin must be blocked (403)
+      const upsertMeta = await fetch(`${baseUrl}/api/local/db/query`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${evilToken}` },
+        body: JSON.stringify({
+          table: 'users_meta',
+          action: 'upsert',
+          data: { id: evilUserId, role: 'superadmin' },
+        }),
+      });
+      assert.strictEqual(upsertMeta.status, 403, `BUG-024c: Non-admin users_meta upsert must return 403 (got ${upsertMeta.status})`);
+
+      // notifications select with neq filter must not leak other users' notifications
+      const notifId = `notif-leak-test-${Date.now()}`;
+      db.prepare(
+        `INSERT INTO notifications (id, user_id, title, message, type, is_read, created_at)
+         VALUES (?, ?, 'Private', 'Secret', 'info', 0, ?)`
+      ).run(notifId, victimUserId, new Date().toISOString());
+      try {
+        const leakRes = await fetch(`${baseUrl}/api/local/db/query`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${evilToken}` },
+          body: JSON.stringify({
+            table: 'notifications',
+            action: 'select',
+            filters: [{ column: 'user_id', op: 'neq', value: evilUserId }],
+          }),
+        });
+        const leakJson = await leakRes.json();
+        assert.strictEqual((leakJson?.data || []).length, 0, 'BUG-024d: notifications neq filter must return 0 rows for non-admin');
+      } finally {
+        db.prepare('DELETE FROM notifications WHERE id = ?').run(notifId);
+      }
+
+      // BUG-025: Unauth upload (401), non-admin storage delete (403), malicious SVG rejection
+      const unauthUpload = await fetch(`${baseUrl}/api/storage/upload`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ file: 'data:image/png;base64,iVBORw0KGgo=' }),
+      });
+      assert.strictEqual(unauthUpload.status, 401, `BUG-025a: Unauth /api/storage/upload must return 401 (got ${unauthUpload.status})`);
+
+      const nonAdminDelete = await fetch(`${baseUrl}/api/storage/file`, {
+        method: 'DELETE',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${evilToken}` },
+        body: JSON.stringify({ url: '/uploads/companies/fake.png' }),
+      });
+      assert.strictEqual(nonAdminDelete.status, 403, `BUG-025b: Non-admin DELETE /api/storage/file must return 403 (got ${nonAdminDelete.status})`);
+
+      const xssSvg = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>', 'utf8');
+      assert.strictEqual(validateMagicBytes(xssSvg, 'image/svg+xml'), false, 'BUG-025c: SVG with <script> must be rejected');
+
+      // BUG-027: Unauthenticated /api/device/register must NOT un-revoke a revoked device
+      db.prepare(
+        `INSERT INTO user_devices (id, device_id, user_id, is_revoked, first_seen_at, last_seen_at, updated_at)
+         VALUES (?, ?, ?, 1, ?, ?, ?)`
+      ).run(`id-${testDeviceId}`, testDeviceId, victimUserId, new Date().toISOString(), new Date().toISOString(), new Date().toISOString());
+
+      await fetch(`${baseUrl}/api/device/register`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ device_id: testDeviceId, device_type: 'desktop' }),
+      });
+      const devRow = db.prepare('SELECT is_revoked FROM user_devices WHERE device_id = ?').get(testDeviceId);
+      assert.strictEqual(devRow?.is_revoked, 1, 'BUG-027a: Re-registering revoked device must preserve is_revoked = 1');
+
+      // BUG-028: Malformed cf-ipcity header must not crash /api/traffic/track
+      const malformedTraffic = await fetch(`${baseUrl}/api/traffic/track`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'cf-ipcity': '%E0%A4%A' },
+        body: JSON.stringify({ path: '/', visitor_id: 'v-malformed-city' }),
+      });
+      assert.strictEqual(malformedTraffic.status, 200, `BUG-028a: Malformed cf-ipcity must not throw 500 (got ${malformedTraffic.status})`);
+    } finally {
+      db.prepare('DELETE FROM user_devices WHERE device_id = ?').run(testDeviceId);
+      db.prepare("DELETE FROM web_traffic_logs WHERE visitor_id = 'v-malformed-city'").run();
+      for (const uid of [evilUserId, victimUserId].filter(Boolean)) {
+        db.prepare('DELETE FROM seeker_profiles WHERE user_id = ?').run(uid);
+        db.prepare('DELETE FROM users_meta WHERE id = ?').run(uid);
+        db.prepare('DELETE FROM users WHERE id = ?').run(uid);
+      }
+      await new Promise((r) => server.close(r));
+    }
+    console.log('OK: BUG-022..BUG-028 regression checks passed');
+  }
+
   closeLocalDb();
   console.log('All security regression checks passed.');
 }

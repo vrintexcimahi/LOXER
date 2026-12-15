@@ -12,6 +12,8 @@ import {
   parseBearerToken,
   parseJsonBody,
   sendJson,
+  verifyAdminRequest,
+  verifyUserToken,
 } from './shared.js';
 
 export function handleMobileConfig(req, res) {
@@ -121,7 +123,12 @@ export function handleStaticUploads(req, res) {
   }
 
   const urlObj = new URL(req.url, 'http://localhost');
-  const pathname = decodeURIComponent(urlObj.pathname);
+  let pathname = '';
+  try {
+    pathname = decodeURIComponent(urlObj.pathname);
+  } catch {
+    return sendJson(res, 400, { message: 'URL berkas tidak valid.' });
+  }
   const relativePath = pathname.replace(/^\/uploads\//, '');
 
   // Guard: prevent directory traversal
@@ -168,6 +175,9 @@ export function handleStaticUploads(req, res) {
   res.setHeader('Cache-Control', isPoster ? 'no-cache, no-store, must-revalidate' : 'public, max-age=86400, stale-while-revalidate=604800');
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('Content-Disposition', 'inline');
+  if (ext === '.svg') {
+    res.setHeader('Content-Security-Policy', "default-src 'none'; style-src 'unsafe-inline'; sandbox");
+  }
 
   if (req.method === 'HEAD') {
     return res.end();
@@ -184,6 +194,12 @@ export function handleStaticUploads(req, res) {
 }
 
 export async function handleStorageUpload(req, res) {
+  const adminCheck = verifyAdminRequest(req);
+  const user = adminCheck.ok ? null : verifyUserToken(req);
+  if (!adminCheck.ok && !user) {
+    return sendJson(res, 401, { ok: false, message: 'Unauthorized: Autentikasi diperlukan untuk mengunggah berkas.' });
+  }
+
   try {
     const body = await parseJsonBody(req);
     const { file, folder, filenamePrefix } = body || {};
@@ -213,10 +229,10 @@ export function handleStorageStatus(req, res) {
 }
 
 export async function handleStorageDelete(req, res) {
-  const token = parseBearerToken(req);
-  if (!token) return sendJson(res, 401, { message: 'Unauthorized' });
-  const payload = verifyToken(token);
-  if (!payload?.sub) return sendJson(res, 401, { message: 'Unauthorized' });
+  const adminCheck = verifyAdminRequest(req);
+  if (!adminCheck.ok) {
+    return sendJson(res, adminCheck.status || 403, { message: adminCheck.message || 'Forbidden: Hanya administrator yang dapat menghapus berkas storage.' });
+  }
 
   const body = await parseJsonBody(req);
   const fileUrl = body?.url;

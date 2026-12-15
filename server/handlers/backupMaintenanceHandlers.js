@@ -29,7 +29,8 @@ export async function handleVoidStaleApplications(req, res) {
   }
 
   const body = await parseJsonBody(req);
-  const daysThreshold = Math.max(1, parseInt(body.days_threshold || '30', 10));
+  const parsedThreshold = parseInt(String(body.days_threshold ?? '30'), 10);
+  const daysThreshold = Math.min(3650, Math.max(1, Number.isFinite(parsedThreshold) ? parsedThreshold : 30));
   const dryRun = body.dry_run === true;
 
   const cutoffDate = new Date();
@@ -172,9 +173,10 @@ export async function handleAdminDownloadSnapshot(req, res) {
 
   try {
     const stat = fs.statSync(fullPath);
+    const safeFilename = path.basename(fullPath).replace(/["\r\n]/g, '');
     res.statusCode = 200;
     res.setHeader('Content-Type', 'application/x-sqlite3');
-    res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+    res.setHeader('Content-Disposition', `attachment; filename="${safeFilename}"`);
     res.setHeader('Content-Length', stat.size);
     res.setHeader('X-Content-Type-Options', 'nosniff');
 
@@ -293,7 +295,8 @@ export async function handleExtendJobListing(req, res) {
 
   const body = await parseJsonBody(req);
   const jobId = body.jobId || body.id;
-  const daysToAdd = Math.max(1, parseInt(body.days || '30', 10));
+  const parsedDays = parseInt(String(body.days ?? '30'), 10);
+  const daysToAdd = Math.min(365, Math.max(1, Number.isFinite(parsedDays) ? parsedDays : 30));
 
   if (!jobId) {
     return sendJson(res, 400, { message: 'jobId wajib diisi.' });

@@ -437,11 +437,14 @@ export async function handleDbQuery(req, res) {
   } else if (token) {
     const decoded = verifyToken(token);
     if (decoded) {
-      callerId = decoded.sub || decoded.userId;
-      const callerMeta = queryOne('SELECT role, email FROM users_meta WHERE id = ?', [callerId]);
+      const uid = decoded.sub || decoded.userId;
+      const callerMeta = uid ? queryOne('SELECT role, email, is_banned FROM users_meta WHERE id = ?', [uid]) : null;
+      if (callerMeta?.is_banned) {
+        return sendJson(res, 403, { error: { message: 'Akun Anda telah disuspend oleh administrator.' } });
+      }
+      callerId = uid;
       callerRole = callerMeta?.role || decoded.role || null;
-      const callerEmail = (decoded.email || callerMeta?.email || '').trim().toLowerCase();
-      if (callerRole === 'admin' || callerRole === 'superadmin' || isAllowedAdminEmail(callerEmail)) {
+      if (callerRole === 'admin' || callerRole === 'superadmin') {
         isAdminOrSuper = true;
       }
     }
@@ -476,18 +479,6 @@ export async function handleDbQuery(req, res) {
     if (conflictKeys.length === 0 || conflictKeys.some((k) => !/^[a-zA-Z0-9_]+$/.test(k))) {
       return sendJson(res, 400, { error: { message: 'Kolom onConflict tidak valid.' } });
     }
-  }
-
-  // Gracefully handle empty updates as successful no-ops
-  if (action === 'update' && (!data || Object.keys(data).length === 0)) {
-    const { whereSql, params } = buildWhereClause(filters);
-    const existingRows = queryAll(`SELECT * FROM "${table}" ${whereSql}`, params);
-    if (table === 'users') {
-      existingRows.forEach((r) => {
-        if (r && 'password_hash' in r) delete r.password_hash;
-      });
-    }
-    return sendJson(res, 200, { data: enrichRowsRelations(table, existingRows), error: null });
   }
 
   const isMutation = action === 'insert' || action === 'update' || action === 'delete' || action === 'upsert';
@@ -550,7 +541,7 @@ export async function handleDbQuery(req, res) {
     }
 
     if (!isAdminCaller) {
-      if (action === 'delete' || action === 'insert') {
+      if (action === 'delete' || action === 'insert' || action === 'upsert') {
         return sendJson(res, 403, { error: { message: 'Hanya administrator yang diizinkan mengelola akun pengguna.' } });
       }
 
@@ -564,6 +555,17 @@ export async function handleDbQuery(req, res) {
       const idFilter = filters.find((f) => f.column === 'id' && f.op === 'eq');
       if (idFilter && idFilter.value !== callerUserId) {
         return sendJson(res, 403, { error: { message: 'Anda hanya dapat memperbarui metadata akun Anda sendiri.' } });
+      }
+
+      const { whereSql, params } = buildWhereClause(filters);
+      if (!whereSql) {
+        return sendJson(res, 400, { error: { message: 'Pembaruan metadata akun tanpa filter tidak diizinkan.' } });
+      }
+      const targetedMeta = queryAll(`SELECT id FROM users_meta ${whereSql}`, params);
+      for (const row of targetedMeta) {
+        if (row.id !== callerUserId) {
+          return sendJson(res, 403, { error: { message: 'Anda hanya dapat memperbarui metadata akun Anda sendiri.' } });
+        }
       }
     }
   }
@@ -589,6 +591,16 @@ export async function handleDbQuery(req, res) {
           const member = queryOne('SELECT id FROM company_members WHERE company_id = ? AND user_id = ?', [item.company_id, callerId]);
           if (!company && !member) {
             return sendJson(res, 403, { error: { message: 'Akses ditolak: Anda hanya dapat membuat lowongan untuk perusahaan Anda sendiri (IDOR guard).' } });
+          }
+          if (item.id) {
+            const existingJob = queryOne('SELECT id, company_id FROM job_listings WHERE id = ?', [item.id]);
+            if (existingJob && existingJob.company_id) {
+              const ownExisting = queryOne('SELECT id FROM companies WHERE id = ? AND user_id = ?', [existingJob.company_id, callerId]);
+              const memberExisting = queryOne('SELECT id FROM company_members WHERE company_id = ? AND user_id = ?', [existingJob.company_id, callerId]);
+              if (!ownExisting && !memberExisting) {
+                return sendJson(res, 403, { error: { message: 'Akses ditolak: Anda tidak berwenang menimpa lowongan perusahaan lain (IDOR guard).' } });
+              }
+            }
           }
         }
       }
@@ -621,6 +633,36 @@ export async function handleDbQuery(req, res) {
   }
 
   // Security Guard 6: applications FSM transition & IDOR protection
+  if (table === 'applications' && (action === 'insert' || action === 'upsert') && !isAdminOrSuper) {
+    if (!callerId) {
+      return sendJson(res, 401, { error: { message: 'Autentikasi diperlukan untuk mengirim lamaran.' } });
+    }
+    const records = Array.isArray(data) ? data : [data];
+    for (const item of records) {
+      if (!item?.seeker_id) {
+        return sendJson(res, 400, { error: { message: 'seeker_id wajib diisi untuk lamaran.' } });
+      }
+      const seeker = queryOne('SELECT id FROM seeker_profiles WHERE id = ? AND user_id = ?', [item.seeker_id, callerId]);
+      if (!seeker) {
+        return sendJson(res, 403, { error: { message: 'Akses ditolak: Anda hanya dapat melamar menggunakan profil pencari kerja Anda sendiri (IDOR guard).' } });
+      }
+      if (item.status && item.status !== 'applied') {
+        return sendJson(res, 400, {
+          error: {
+            message: `Status awal lamaran tidak boleh '${item.status}'.`,
+            code: 'INVALID_STATUS_TRANSITION',
+          },
+        });
+      }
+      if (item.id) {
+        const existingApp = queryOne('SELECT id FROM applications WHERE id = ?', [item.id]);
+        if (existingApp) {
+          return sendJson(res, 403, { error: { message: 'Akses ditolak: Anda tidak berwenang menimpa data lamaran yang sudah ada (IDOR guard).' } });
+        }
+      }
+    }
+  }
+
   if (table === 'applications' && (action === 'update' || action === 'delete')) {
     if (!callerId && !isAdminOrSuper) {
       return sendJson(res, 401, { error: { message: 'Autentikasi diperlukan untuk memperbarui lamaran.' } });
@@ -868,6 +910,12 @@ export async function handleDbQuery(req, res) {
         if (item?.user_id && item.user_id !== callerId) {
           return sendJson(res, 403, { error: { message: 'Akses ditolak: Anda hanya dapat memposting profil bakat milik Anda sendiri (IDOR guard).' } });
         }
+        if (item?.id) {
+          const existingPost = queryOne('SELECT id, user_id FROM talent_marketplace_posts WHERE id = ?', [item.id]);
+          if (existingPost && existingPost.user_id !== callerId) {
+            return sendJson(res, 403, { error: { message: 'Akses ditolak: Anda tidak berwenang menimpa postingan bakat pengguna lain (IDOR guard).' } });
+          }
+        }
       }
     }
     if (action === 'update' || action === 'delete') {
@@ -899,6 +947,16 @@ export async function handleDbQuery(req, res) {
         const member = queryOne('SELECT id FROM company_members WHERE company_id = ? AND user_id = ?', [item.company_id, callerId]);
         if (!company && !member) {
           return sendJson(res, 403, { error: { message: 'Akses ditolak: Anda hanya dapat mengirim penawaran kerja atas nama perusahaan Anda sendiri (IDOR guard).' } });
+        }
+        if (item.id) {
+          const existingOffer = queryOne('SELECT id, company_id FROM direct_job_offers WHERE id = ?', [item.id]);
+          if (existingOffer && existingOffer.company_id) {
+            const ownExisting = queryOne('SELECT id FROM companies WHERE id = ? AND user_id = ?', [existingOffer.company_id, callerId]);
+            const memberExisting = queryOne('SELECT id FROM company_members WHERE company_id = ? AND user_id = ?', [existingOffer.company_id, callerId]);
+            if (!ownExisting && !memberExisting) {
+              return sendJson(res, 403, { error: { message: 'Akses ditolak: Anda tidak berwenang menimpa penawaran kerja perusahaan lain (IDOR guard).' } });
+            }
+          }
         }
       }
     }
@@ -948,6 +1006,12 @@ export async function handleDbQuery(req, res) {
         if (item?.user_id && item.user_id !== callerId) {
           return sendJson(res, 403, { error: { message: 'Akses ditolak: Anda hanya dapat memposting produk marketplace milik Anda sendiri (IDOR guard).' } });
         }
+        if (item?.id) {
+          const existingProd = queryOne('SELECT id, user_id FROM marketplace_products WHERE id = ?', [item.id]);
+          if (existingProd && existingProd.user_id !== callerId) {
+            return sendJson(res, 403, { error: { message: 'Akses ditolak: Anda tidak berwenang menimpa produk marketplace milik pengguna lain (IDOR guard).' } });
+          }
+        }
       }
     }
     if (action === 'update' || action === 'delete') {
@@ -974,6 +1038,12 @@ export async function handleDbQuery(req, res) {
       for (const item of records) {
         if (item?.user_id && item.user_id !== callerId) {
           return sendJson(res, 403, { error: { message: 'Akses ditolak: Anda hanya dapat memposting iklan jasa milik Anda sendiri (IDOR guard).' } });
+        }
+        if (item?.id) {
+          const existingAd = queryOne('SELECT id, user_id FROM jasa_ads WHERE id = ?', [item.id]);
+          if (existingAd && existingAd.user_id !== callerId) {
+            return sendJson(res, 403, { error: { message: 'Akses ditolak: Anda tidak berwenang menimpa iklan jasa milik pengguna lain (IDOR guard).' } });
+          }
         }
       }
     }
@@ -1002,6 +1072,12 @@ export async function handleDbQuery(req, res) {
         if (item?.buyer_id && item.buyer_id !== callerId) {
           return sendJson(res, 403, { error: { message: 'Akses ditolak: Anda hanya dapat membuat transaksi atas nama Anda sendiri (IDOR guard).' } });
         }
+        if (item?.id) {
+          const existingTx = queryOne('SELECT id, buyer_id, seller_id FROM marketplace_transactions WHERE id = ?', [item.id]);
+          if (existingTx && existingTx.buyer_id !== callerId && existingTx.seller_id !== callerId) {
+            return sendJson(res, 403, { error: { message: 'Akses ditolak: Anda tidak berwenang menimpa transaksi pengguna lain (IDOR guard).' } });
+          }
+        }
       }
     }
     if (action === 'update' || action === 'delete') {
@@ -1022,6 +1098,17 @@ export async function handleDbQuery(req, res) {
   if (table === 'notifications' && isMutation && !isAdminOrSuper) {
     if (!callerId) {
       return sendJson(res, 401, { error: { message: 'Autentikasi diperlukan untuk memodifikasi notifikasi.' } });
+    }
+    if (action === 'insert' || action === 'upsert') {
+      const records = Array.isArray(data) ? data : [data];
+      for (const item of records) {
+        if (item?.id) {
+          const existingNotif = queryOne('SELECT id, user_id FROM notifications WHERE id = ?', [item.id]);
+          if (existingNotif && existingNotif.user_id !== callerId) {
+            return sendJson(res, 403, { error: { message: 'Akses ditolak: Anda tidak dapat menimpa notifikasi milik pengguna lain (IDOR guard).' } });
+          }
+        }
+      }
     }
     if (action === 'update' || action === 'delete') {
       const { whereSql, params } = buildWhereClause(filters);
@@ -1051,6 +1138,15 @@ export async function handleDbQuery(req, res) {
         const comp = queryOne('SELECT id FROM companies WHERE id = ? AND user_id = ?', [item.company_id, callerId]);
         if (!comp) {
           return sendJson(res, 403, { error: { message: 'Akses ditolak: Hanya pemilik perusahaan yang dapat mengelola anggota tim.' } });
+        }
+        if (item.id) {
+          const existingMember = queryOne('SELECT id, company_id FROM company_members WHERE id = ?', [item.id]);
+          if (existingMember) {
+            const ownExistingComp = queryOne('SELECT id FROM companies WHERE id = ? AND user_id = ?', [existingMember.company_id, callerId]);
+            if (!ownExistingComp) {
+              return sendJson(res, 403, { error: { message: 'Akses ditolak: Anda tidak berwenang menimpa anggota perusahaan lain.' } });
+            }
+          }
         }
       }
     }
@@ -1115,11 +1211,12 @@ export async function handleDbQuery(req, res) {
         if (!callerId) {
           return sendJson(res, 200, { data: [], count: 0, error: null });
         }
-        const existingUserFilter = filters.find((f) => f.column === 'user_id');
-        if (!existingUserFilter) {
-          filters.push({ column: 'user_id', op: 'eq', value: callerId });
-        } else if (existingUserFilter.op === 'eq' && existingUserFilter.value !== callerId) {
+        const userFilters = filters.filter((f) => f.column === 'user_id');
+        if (userFilters.some((f) => f.op !== 'eq' || f.value !== callerId)) {
           return sendJson(res, 200, { data: [], count: 0, error: null });
+        }
+        if (userFilters.length === 0) {
+          filters.push({ column: 'user_id', op: 'eq', value: callerId });
         }
       }
 
@@ -1287,6 +1384,12 @@ export async function handleDbQuery(req, res) {
       const { whereSql, params } = buildWhereClause(filters);
       if (!whereSql) {
         return sendJson(res, 400, { error: { message: 'Update tanpa filter tidak diizinkan.' } });
+      }
+
+      // Gracefully handle empty updates as successful no-ops (ONLY after all security guards)
+      if (!data || Object.keys(data).length === 0) {
+        const existingRows = queryAll(`SELECT * FROM "${table}" ${whereSql}`, params);
+        return sendJson(res, 200, { data: enrichRowsRelations(table, existingRows), error: null });
       }
 
       const updateData = await offloadRecordMediaFields(table, data);

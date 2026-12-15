@@ -87,9 +87,10 @@ export async function handleGetMyDocumentContent(req, res, documentId) {
     const db = getLocalDb();
     const fileInfo = getAuthorizedDocumentFile(db, documentId, user, false);
     if (!res.headersSent) {
+      const safeName = String(fileInfo.originalFilename || 'document').replace(/["\r\n\\]/g, '_');
       res.statusCode = 200;
       res.setHeader('Content-Type', fileInfo.mimeType);
-      res.setHeader('Content-Disposition', `inline; filename="${fileInfo.originalFilename}"`);
+      res.setHeader('Content-Disposition', `inline; filename="${safeName}"`);
       res.setHeader('Content-Length', fileInfo.fileSize);
       res.setHeader('X-Content-Type-Options', 'nosniff');
       res.setHeader('Cache-Control', 'private, no-cache, no-store, must-revalidate');
@@ -223,9 +224,10 @@ export async function handleGetAdminDocumentContent(req, res, documentId) {
     const db = getLocalDb();
     const fileInfo = getAuthorizedDocumentFile(db, documentId, { id: adminCheck.callerId }, true);
     if (!res.headersSent) {
+      const safeName = String(fileInfo.originalFilename || 'document').replace(/["\r\n\\]/g, '_');
       res.statusCode = 200;
       res.setHeader('Content-Type', fileInfo.mimeType);
-      res.setHeader('Content-Disposition', `inline; filename="${fileInfo.originalFilename}"`);
+      res.setHeader('Content-Disposition', `inline; filename="${safeName}"`);
       res.setHeader('Content-Length', fileInfo.fileSize);
       res.setHeader('X-Content-Type-Options', 'nosniff');
       res.setHeader('Cache-Control', 'private, no-cache, no-store, must-revalidate');
